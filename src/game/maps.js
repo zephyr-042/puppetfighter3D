@@ -1,6 +1,6 @@
 /* ============================================================================
    src/game/maps.js
-   puppetfighter3D: map data (DISTRICT_MAP, "APEX ROOFTOP", now a 3-STORY vertical arena) plus the shared boxSpan / floorSlabs / rampSpan helpers and validateMap() at the bottom.
+   puppetfighter3D: map data (DISTRICT_MAP, "APEX ROOFTOP", a 3-STORY vertical arena at 2x skyscraper scale) plus the shared boxSpan / floorSlabs / rampSpan helpers and validateMap() at the bottom.
    ALL numbers are original 2.5D units (SCALE = 0.025 is applied later by world.js / scene.js). x: west -> east, z: north (-) -> south (+),
    y: height above the floor (0 = floor).
 
@@ -12,41 +12,43 @@
    - holes:   { x, z, hw, hd }        floor holes, stand over one and you fall
    - ramps:   { x, z, hw, hd, y0, y1, dir, base?, c? }
               centre, half extents, surface height at the LOW edge (y0) and HIGH edge (y1). NOTE: ramp y0 is a SURFACE height,
-              it is not the box y0. `base` (default 0) is the height of the solid wedge's underside (the Story 3 sky-ramps use base 130 = the walkway top).
+              it is not the box y0. `base` (default 0) is the height of the solid wedge's underside (the Story 3 sky-ramps use base 220 = the walkway top).
               dir = direction of ASCENT: '+x' | '-x' | '+z' | '-z'. Height is linear along that axis.
               `c` (optional, [r, g, b]) is the ramp's palette colour; physics ignores it, scene.js uses it for the material and, for C.SPEED ramps, the gold chevrons.
    - c: [r, g, b] 0..255 (the hex() helper converts 0xRRGGBB, so the palette below reads like web colours). The palette is also exported as PALETTE so scene.js can
      recognise a piece by reference (b.c === PALETTE.WALL) and attach its painted accent bands without any extra fields in the map data.
 
-   APEX ROOFTOP, 3 STORIES: 4400 x 3000 (hw 2200, hd 1500), point-symmetric (x, z) -> (-x, -z).
-     STORY 1  ground (y 0)   : two ring-out skylight pits (hw 420, hd 140) at z = -540 / +540. North + South wall-run canyons (lanes z = +-920 and +-1280, h270, 4 slate panels per
-                               side, alternating lanes, each overlapping the next by 200 so you can hop across). The north chain flows west -> east into a saffron-gold launch
-                               pad (h140) and a 140 -> 0 downhill speed ramp aimed at the east citadel (the south chain is the twin, flowing east -> west into the west citadel).
-     STORY 2  y 110 .. 140   : CENTRAL DUEL DECK (hw 520, hd 300, h110), reached by 4 ground ramps (0 -> 110, two per side, flanking the walkway). EAST + WEST CITADEL DECKS
-                               (hw 340, hd 460, h140), reached by wide outer ramps (0 -> 140) and linked to the duel deck by two elevated SKY-WALKWAYS (y 110 .. 130, 220 wide):
-                               one continuous second-story highway (deck 110 -> walkway 130 -> citadel 140: every join is a step <= 20, inside MOVE.stepHeight 24).
-                               Each citadel carries two tall wall-run panels standing ON the deck (y 140 .. 380).
-     STORY 3  y 270 .. 495   : UPPER SKY-CITADEL platform (hw 220, hd 220, y 270 .. 295) on 4 corner columns standing on the duel deck, reached by two AERIAL SKY-RAMPS that
-                               rise out of one half of each walkway, crowned by a crimson aerial wall-run fin (y 325 .. 495). Six floating gold SKY-GRAPPLE ANCHORS (y 410 .. 445) hang over
-                               N, S, NW, NE, SW, SE; 4 corner grapple towers (h460, gold caps) + 4 swing pillars (r40, h360). GRAPPLE.maxRange is 1680 (42 m) so the ground reaches Story 3.
-   Layout deviations from the written blueprint (all forced by validateMap or by the controller's step height):
-     - sky-walkway hw 360 -> 260: the slab must fit between the duel deck (x 520) and the citadel (x 1040); at 360 it overlapped the h140 citadel in 3D.
-     - platform columns y0 110 (stand on the duel deck, top 270): a column from y 0 would overlap the deck box in 3D.
-     - sky-ramps rise 130 -> 295, not 270: 295 is the platform TOP; a 270 ramp leaves a 25 unit lip (> MOVE.stepHeight 24) that walking players could not climb.
-     - the sky-ramps are 120 wide and sit on one half of the 220 wide walkway (the other half stays open), so the second-story highway stays continuous.
-     - the 4 duel-deck ground ramps sit beside the walkway (z 110 .. 300), not under it, so the walkway never bonks your head halfway up.
-     - citadel outer ramps stop at x 2120 so the low edge still meets open ground inside the rect (validateMap runout rule).
+   APEX ROOFTOP, 3 STORIES, 2x HEIGHT: 4800 x 3300 (hw 2400, hd 1650), point-symmetric (x, z) -> (-x, -z). Open breathing room: the duel deck, pits and citadels sit well inside the
+   rect, and the two canyons are pushed out to z = +-1020 / +-1420.
+     STORY 1  ground (y 0)   : two ring-out skylight pits (hw 440, hd 140) at z = -620 / +620. North + South wall-run canyons: lanes z = +-1020 (inner) and +-1420 (outer), a 400 lane gap,
+                               4 slate panels per side (880 long, h400) alternating lanes, each overlapping the next by 200. The north chain flows west -> east into a launch pad (h280)
+                               and a 280 -> 0 downhill speed ramp aimed at the east citadel (the south chain is the twin, flowing east -> west into the west citadel).
+     STORY 2  y 200 .. 240   : CENTRAL DUEL DECK (hw 540, hd 300, h200) with 4 ground ramps (0 -> 200). EAST + WEST CITADEL DECKS at x = +-1520 (hw 340, hd 460, h240), reached by wide
+                               outer ramps (0 -> 240) and linked to the duel deck by two high SKY-WALKWAYS (y 200 .. 220, 240 wide, 640 long): one continuous second-story highway
+                               (deck 200 -> walkway 220 -> citadel 240: every join is a 20 step, inside MOVE.stepHeight 24). 200 units of headroom under the walkways.
+                               Each citadel carries two tall wall-run panels standing ON the deck (y 240 .. 600).
+     STORY 3  y 500 .. 840   : HIGH SKY-CITADEL platform (hw 240, hd 240, y 500 .. 535) on 4 columns standing on the duel deck, reached by two long AERIAL SKY-RAMPS that rise out of one
+                               half of each walkway, crowned by a crimson aerial wall-run fin (y 575 .. 840).
+     TURNAROUNDS             : 6 gold SKY-GRAPPLE ANCHORS (y 560 .. 605) hang over the short-side lanes x = +-1750 at z = -820 / 0 / +820, right where the canyon chains end: grapple-swing
+                               across to the opposite side. 4 corner spires (h680, gold caps) at (+-2150, +-1400), 4 swing pillars (r42, h540) at (+-1880, +-1220).
+   Layout deviations from the written blueprint (all forced by validateMap or by the controller's step height MOVE.stepHeight = 24):
+     - sky-walkway h 230 -> 220 (a 20 thick slab, y 200 .. 220): at 230 the step from the duel deck (top 200) would be 30, more than a walking player can climb. Steps are now 20 / 20.
+     - sky-ramps start at the walkway top, so they rise 220 -> 535 (not 230 -> 535), 860 long (~20 degrees); 535 is the platform TOP, so there is no lip.
+     - the sky-ramps are 120 wide and sit on one half of the 240 wide walkway (the other half stays open), so the second-story highway stays continuous.
+     - duel-deck ground ramps: hd 200 -> 90, four of them (two per side, z 120 .. 300) flanking the walkway band, so the walkway never bonks your head halfway up the ramp.
+     - platform columns stand at (+-210, +-210) on the duel deck (y 200 .. 500), the fin is 880 long (z +-440).
+     - the launch pads + speed ramps are kept from the previous layout and scaled 2x in height (pad h280, ramp 0 -> 280, 700 long) so the downhill speed tier still exists.
    ============================================================================ */
 
 function hex(n) { return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 
 var C = {
   DECK:   hex(0xe4e0d8),   // duel deck, citadels, access ramps: warm limestone
-  STEEL:  hex(0x525d6b),   // columns, launch pads, tower shafts: architectural slate steel (softened from near-black)
+  STEEL:  hex(0x525d6b),   // columns, launch pads, spire shafts: architectural slate steel
   COVER:  hex(0x9aa3ad),   // weathered concrete
   BRIDGE: hex(0xeef1f5),   // walkways, sky platform, sky-ramps: titanium white
   WALL:   hex(0x465466),   // wall-run panels + fins: crisp architectural slate (scene.js adds the crimson-terracotta 0xe04f3e runner-vision strips)
-  SPEED:  hex(0xf59e0b),   // downhill speed ramps, launch pads' ramps, sky anchors, tower caps: rich saffron gold
+  SPEED:  hex(0xf59e0b),   // downhill speed ramps, sky anchors, spire caps: rich saffron gold
   PILLAR: hex(0x475569)    // round swing pillars: slate steel
 };
 export var PALETTE = C;    // scene.js matches pieces to accents by reference (b.c === PALETTE.WALL), so keep one array per colour
@@ -74,74 +76,75 @@ function addRamp(x, z, hw, hd, y0, y1, dir, c, base) {
 function addRampSym(x, z, hw, hd, y0, y1, dir, c, base) { addRamp(x, z, hw, hd, y0, y1, dir, c, base); addRamp(-x, -z, hw, hd, y0, y1, OPP[dir], c, base); }
 
 /* ======================= STORY 2: duel deck, citadels, sky-walkways ======================= */
-addBox(0, 0, 520, 300, 110, C.DECK);                                  // CENTRAL DUEL DECK x -520 .. 520, z -300 .. 300, top 110
-// 4 ground ramps (0 -> 110), 440 long (14 degrees), 190 wide each, flanking the walkway band (|z| < 110): W side ascends east, E side ascends west
-addRampSym(-740, 205, 220, 95, 0, 110, '+x', C.DECK);                 // x -960 .. -520, z 110 .. 300  (+ twin on the east side, z -300 .. -110)
-addRampSym(-740, -205, 220, 95, 0, 110, '+x', C.DECK);                // x -960 .. -520, z -300 .. -110 (+ twin on the east side, z 110 .. 300)
+addBox(0, 0, 540, 300, 200, C.DECK);                                  // CENTRAL DUEL DECK x -540 .. 540, z -300 .. 300, top 200
+// 4 ground ramps (0 -> 200), 480 long, 180 wide each, flanking the walkway band (|z| < 120): W side ascends east, E side ascends west
+addRampSym(-780, 210, 240, 90, 0, 200, '+x', C.DECK);                 // x -1020 .. -540, z 120 .. 300  (+ twin on the east side, z -300 .. -120)
+addRampSym(-780, -210, 240, 90, 0, 200, '+x', C.DECK);                // x -1020 .. -540, z -300 .. -120 (+ twin on the east side, z 120 .. 300)
 
-addBox(-1380, 0, 340, 460, 140, C.DECK);                              // WEST CITADEL x -1720 .. -1040, z -460 .. 460, top 140
-addBox(1380, 0, 340, 460, 140, C.DECK);                               // EAST CITADEL x 1040 .. 1720
-addRampSym(1920, 0, 200, 260, 0, 140, '-x', C.DECK);                  // wide outer ramps: x 1720 .. 2120, z -260 .. 260, 0 -> 140 (the west one is the twin)
+addBox(-1520, 0, 340, 460, 240, C.DECK);                              // WEST CITADEL x -1860 .. -1180, z -460 .. 460, top 240
+addBox(1520, 0, 340, 460, 240, C.DECK);                               // EAST CITADEL x 1180 .. 1860
+addRampSym(2100, 0, 240, 220, 0, 240, '-x', C.DECK);                  // long wide outer ramps: x 1860 .. 2340, z -220 .. 220, 0 -> 240 (the west one is the twin)
 
-addBox(-780, 0, 260, 110, 130, C.BRIDGE, 110);                        // SKY-WALKWAYS y 110 .. 130, x -1040 .. -520, z -110 .. 110: deck (110) -> walkway (130) -> citadel (140)
-addBox(780, 0, 260, 110, 130, C.BRIDGE, 110);
+addBox(-860, 0, 320, 120, 220, C.BRIDGE, 200);                        // SKY-WALKWAYS y 200 .. 220, x -1180 .. -540, z -120 .. 120: deck (200) -> walkway (220) -> citadel (240)
+addBox(860, 0, 320, 120, 220, C.BRIDGE, 200);
 
-// second-story wall-run panels standing ON the citadel decks: y 140 .. 380 (240 tall), 560 long, along the highway at z = +-330
-addBoxSym(1380, -330, 280, 14, 380, C.WALL, 140);                     // east citadel north panel + west citadel south twin
-addBoxSym(1380, 330, 280, 14, 380, C.WALL, 140);                      // east citadel south panel + west citadel north twin
+// upper citadel wall-run panels standing ON the citadel decks: y 240 .. 600 (360 tall), 600 long, along the highway at z = +-340
+addBoxSym(1520, -340, 300, 14, 600, C.WALL, 240);                     // east citadel north panel + west citadel south twin
+addBoxSym(1520, 340, 300, 14, 600, C.WALL, 240);                      // east citadel south panel + west citadel north twin
 
 /* ======================= STORY 3: sky platform, sky-ramps, fin ======================= */
-addBox(0, 0, 220, 220, 295, C.BRIDGE, 270);                           // UPPER SKY-CITADEL platform x +-220, z +-220, y 270 .. 295
-[[-195, -195], [195, -195], [-195, 195], [195, 195]].forEach(function (p) {
-  addBox(p[0], p[1], 20, 20, 270, C.STEEL, 110);                      // 4 tall corner columns: stand on the duel deck (110) and hold the platform underside (270)
+addBox(0, 0, 240, 240, 535, C.BRIDGE, 500);                           // HIGH SKY-CITADEL platform x +-240, z +-240, y 500 .. 535
+[[-210, -210], [210, -210], [-210, 210], [210, 210]].forEach(function (p) {
+  addBox(p[0], p[1], 20, 20, 500, C.STEEL, 200);                      // 4 tall columns: stand on the duel deck (200) and hold the platform underside (500)
 });
-// AERIAL SKY-RAMPS: wedge underside 130 = the walkway top; they start on the walkway at |x| 760, pass over the deck edge and meet the platform top (295)
-// Each ramp covers only HALF of its walkway (z -10 .. 110 on the west, the twin z -110 .. 10 on the east), so the other half stays an open lane: the highway never gets cut.
-addRampSym(-490, 50, 270, 60, 130, 295, '+x', C.BRIDGE, 130);         // x -760 .. -220, z -10 .. 110 (the east one is the twin)
-addBox(0, 0, 12, 420, 495, C.WALL, 325);                              // crowning crimson aerial wall-run fin, floats 30 above the platform: y 325 .. 495, z +-420
+// AERIAL SKY-RAMPS: wedge underside 220 = the walkway top; they start on the walkway at |x| 1100, pass over the deck edge and meet the platform top (535)
+// Each ramp covers only HALF of its walkway (z 0 .. 120 on the west, the twin z -120 .. 0 on the east), so the other half stays an open lane: the highway never gets cut.
+addRampSym(-670, 60, 430, 60, 220, 535, '+x', C.BRIDGE, 220);         // x -1100 .. -240, z 0 .. 120 (the east one is the twin)
+addBox(0, 0, 12, 440, 840, C.WALL, 575);                              // crowning crimson aerial wall-run fin, floats 40 above the platform: y 575 .. 840, z +-440
 
-// 6 HIGH GOLD SKY-GRAPPLE ANCHORS, y 410 .. 445: N, S, NW, SE, NE, SW (point twins)
-addBoxSym(0, -1100, 48, 48, 445, C.SPEED, 410);                       // N + S
-addBoxSym(-1500, -700, 48, 48, 445, C.SPEED, 410);                    // NW + SE
-addBoxSym(1500, -700, 48, 48, 445, C.SPEED, 410);                     // NE + SW
+/* ======================= TURNAROUNDS: 6 gold sky-grapple anchors on the short-side lanes ======================= */
+// y 560 .. 605, 104 x 104. East lane x = 1750: z -820 / 0 / 820, West lane x = -1750 the point twins. They hang above the citadels' outer edge, where the canyon chains end.
+addBoxSym(1750, -820, 52, 52, 605, C.SPEED, 560);                     // E north + W south
+addBoxSym(1750, 0, 52, 52, 605, C.SPEED, 560);                        // E middle + W middle
+addBoxSym(1750, 820, 52, 52, 605, C.SPEED, 560);                      // E south + W north
 
 /* ======================= STORY 1: wall-run canyons + launch pads + speed ramps ======================= */
-// Lanes z = -920 (inner) and -1280 (outer), 360 apart; panels 840 long, 270 high, each overlapping the next by 200. North flows west -> east, the south twin east -> west.
-addBoxSym(-1100, -920, 420, 14, 270, C.WALL);                         // N1  x -1520 .. -680 (inner lane)
-addBoxSym(-460, -1280, 420, 14, 270, C.WALL);                         // N2  x -880 .. -40   (outer lane)
-addBoxSym(180, -920, 420, 14, 270, C.WALL);                           // N3  x -240 .. 600   (inner lane)
-addBoxSym(820, -1280, 420, 14, 270, C.WALL);                          // N4  x 400 .. 1240   (outer lane)
-addBoxSym(1440, -1280, 160, 160, 140, C.STEEL);                       // launch pad x 1280 .. 1600, z -1440 .. -1120, top 140
-addRampSym(1440, -900, 160, 220, 0, 140, '-z', C.SPEED);              // downhill speed ramp z -1120 .. -680: 140 at the pad edge, 0 at the south edge, aimed at the east citadel
+// Lanes z = -1020 (inner) and -1420 (outer), 400 apart; panels 880 long, 400 high, each overlapping the next by 200. North flows west -> east, the south twin east -> west.
+addBoxSym(-1500, -1020, 440, 14, 400, C.WALL);                        // N1  x -1940 .. -1060 (inner lane)
+addBoxSym(-820, -1420, 440, 14, 400, C.WALL);                         // N2  x -1260 .. -380  (outer lane)
+addBoxSym(-140, -1020, 440, 14, 400, C.WALL);                         // N3  x  -580 ..  300  (inner lane)
+addBoxSym(540, -1420, 440, 14, 400, C.WALL);                          // N4  x   100 ..  980  (outer lane)
+addBoxSym(1260, -1420, 160, 160, 280, C.STEEL);                       // launch pad x 1100 .. 1420, z -1580 .. -1260, top 280
+addRampSym(1260, -910, 160, 350, 0, 280, '-z', C.SPEED);              // downhill speed ramp z -1260 .. -560: 280 at the pad edge, 0 at the south edge, aimed at the east citadel
 
-/* ======================= corners: grapple towers + swing pillars ======================= */
-[[1950, -1250], [1950, 1250]].forEach(function (p) {
-  addBoxSym(p[0], p[1], 42, 42, 460, C.STEEL);                        // 4 tall corner grapple towers
-  addBoxSym(p[0], p[1], 48, 48, 485, C.SPEED, 460);                   // gold cap sits on the tower top
+/* ======================= corners: grapple spires + swing pillars ======================= */
+[[2150, -1400], [2150, 1400]].forEach(function (p) {
+  addBoxSym(p[0], p[1], 42, 42, 680, C.STEEL);                        // 4 tall corner spires
+  addBoxSym(p[0], p[1], 48, 48, 705, C.SPEED, 680);                   // gold cap sits on the spire top
 });
-addPillarSym(1700, -1000, 360, C.PILLAR, 40);                         // 4 tall swing pillars
-addPillarSym(1700, 1000, 360, C.PILLAR, 40);
+addPillarSym(1880, -1220, 540, C.PILLAR, 42);                         // 4 tall swing pillars
+addPillarSym(1880, 1220, 540, C.PILLAR, 42);
 
 export var DISTRICT_MAP = {
   name: 'District',
-  rect: { hw: 2200, hd: 1500, lip: 20 },                         // low perimeter coping (visual only); nothing but spawns in the outer ring
+  rect: { hw: 2400, hd: 1650, lip: 20 },                         // low perimeter coping (visual only); nothing but spawns in the outer ring
 
-  // 6 spawns, y = 0, each >= 260 clear of every hole / box / ramp / pillar footprint, floating ones included (validateMap checks it); all on open ground.
+  // 6 spawns, y = 0, each >= 280 clear of every hole / box / ramp / pillar footprint, floating ones included (validateMap checks it); all on open ground.
   spawns: [
-    { x: 2100,  y: 0, z: -700 },    // E avenue
-    { x: -2100, y: 0, z: 700 },     // W avenue (twin)
-    { x: 2100,  y: 0, z: 700 },     // E avenue
-    { x: -2100, y: 0, z: -700 },    // W avenue (twin)
-    { x: 900,   y: 0, z: -800 },    // north-east of the pit, between the canyon and the east citadel
-    { x: -900,  y: 0, z: 800 }      // south-west (twin)
+    { x: 2250,  y: 0, z: -700 },    // E avenue
+    { x: -2250, y: 0, z: 700 },     // W avenue (twin)
+    { x: 2250,  y: 0, z: 700 },     // E avenue
+    { x: -2250, y: 0, z: -700 },    // W avenue (twin)
+    { x: 800,   y: 0, z: -900 },    // north-east of the pit, between the canyon and the east citadel
+    { x: -800,  y: 0, z: 900 }      // south-west (twin)
   ],
 
   pillars: pillars,
   boxes: boxes,
 
   holes: [
-    { x: 0, z: -540, hw: 420, hd: 140 },       // ring-out skylight pit north of the duel deck (z -680 .. -400)
-    { x: 0, z: 540, hw: 420, hd: 140 }         // ring-out skylight pit south of the duel deck (z 400 .. 680)
+    { x: 0, z: -620, hw: 440, hd: 140 },       // ring-out skylight pit north of the duel deck (z -760 .. -480)
+    { x: 0, z: 620, hw: 440, hd: 140 }         // ring-out skylight pit south of the duel deck (z 480 .. 760)
   ],
 
   ramps: ramps
