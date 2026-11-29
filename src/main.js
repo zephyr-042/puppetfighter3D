@@ -7,6 +7,8 @@
 // (pf3d.loadout / pf3d.fov / pf3d.sens). A live turntable preview (scene.js createPreviewRenderer) and the stat bars follow every click. The choice goes to the server in 'join'
 // as `cosmetics`; the server sanitizes it, enforces the stats (hp, hit radius, knock resistance, reach, cooldown, damage, knockback) and sends it back to everybody.
 // FOV / sensitivity are applied by writing CAM.fov / CAM.mouseSens (config.js) BEFORE the scene and camera rig are created, and live while you drag the sliders.
+// RETURN TO LOBBY: while the pointer is released (Esc) the pause prompt shows a CHANGE LOADOUT / LOBBY button: leaveToLobby() drops out of the match (the socket is cycled so the server
+// removes the old pod), clears remotes + ragdolls, shows the lobby again and restarts the live preview, so chassis / blade / trail / colours / FOV / sensitivity can be changed and ENTER ARENA pressed again.
 //
 // One local tick (STEP = 1/60):
 //   1. read input -> stepPlayer (queues the kinematic move)      2. stepWorld (capsule moves, ragdolls tumble)
@@ -14,7 +16,8 @@
 // Remote players are cosmetic: one pod each (squashed to `height`, floating blade, grapple tether, the same pod tumbling as a ragdoll while their `ragdoll` flag is set).
 // Melee (Kinetic Slash): Left-Click -> stepPlayer starts the swing + magnetic lunge -> 'slash' { dir, speed } goes to the server, which judges it and answers every client
 // with 'hit' / 'killFeed' ('slashFx' shows other players' swings). A hit on YOU applies the knockback; a heavy hit (or a KO) sends your pod tumbling as the ragdoll.
-// HUD: HP bar (bottom centre), hit-marker round the crosshair, kill feed (top right), red vignette when hit.
+// HUD (obsidian-glass pass): HP bar (bottom centre), hit-marker round the crosshair, kill feed (top right), red vignette when hit. The raw debug telemetry line is OFF by default (F3 toggles it),
+// the controls hint fades after 8 s in the match, and there is NO grapple text: the grapple state is the RETICLE itself (cyan = ready, slate = cooldown, bright pulsing ring = hooked).
 // Slice M1 (feel): Phase-Dodge i-frames, speed-charged blade + pod lean, impact juice (hit-stop freeze of camera + blade animation and a camera shake on landed hits).
 // Slice M2 (parry / dodge): Right-Click raises the guard; the SERVER judges every slash against the target's guard / dodge flags and answers with 'dodged' / 'parried'.
 // Slice M3 (contextual sword moves): Left-Click while sliding = Slide Uppercut, while falling (vy < -4) = Air Dive Slam ('slam' -> 'slamFx').
@@ -27,6 +30,8 @@
 //          iron-on-plate clang + a 135 -> 32 Hz sub-chest thud, no floaty synth tails.
 //   FEEL   a 22 ms micro hit-stop + light shake on every normal landed hit, a 2-frame white -> black #impactFlash on heavy hits / perfect parries / KOs, denser + hotter sparks,
 //          dust / ember puffs on landings, jumps, wall-kicks and dashes, and a camera roll + forward nudge that follows YOUR cleave (settles in the recovery).
+//   FX+    (this pass) 128-streak spark pool: blade hits throw 22-45 streaks along the knockback cone, perfect parries a 60-streak cyan + gold 360 degree burst, dive slams 50 radial ground streaks;
+//          every clash wave is now a double shock ring + core flash.
 // Loads after: everything
 
 import * as THREE from 'three';
@@ -47,6 +52,7 @@ const SNAP_DIST = 20;               // m: a remote farther than this from its ta
 const RESPAWN_FALLBACK = 4;         // s: respawn locally if the server never answers
 const TETHER_SLOTS = 6;             // view.setGrapple slots (0 = you, 1.. = remote players); the server caps the room at 6
 const FOV_MIN = 75, FOV_MAX = 105, SENS_MIN = 0.5, SENS_MAX = 2;   // lobby slider ranges
+const HINT_SECONDS = 8;             // the bottom-left controls hint fades after this long in the match
 const $ = (id) => document.getElementById(id);
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -268,7 +274,7 @@ function createAudio(toast) {                                   // toast(msg): o
 
 async function boot() {
   // ---- DOM ----------------------------------------------------------------------------------------------------------------------
-  const el = { hud: $('hud'), net: $('net'), netWarn: $('netWarn'), toast: $('toast'), resume: $('resume'), xhair: $('crosshair'), gstat: $('grappleStatus'),
+  const el = { hud: $('hud'), net: $('net'), netWarn: $('netWarn'), toast: $('toast'), resume: $('resume'), xhair: $('crosshair'), lobbyBtn: $('lobbyBtn'),
                sb: $('scoreboard'), sbRows: $('sbRows'), overlay: $('overlay'), name: $('nameInput'),
                play: $('playBtn'), msg: $('overlayMsg'),
                hpBox: $('hpBox'), hpNum: $('hpNum'), koNum: $('koNum'), hpFill: $('hpFill'), hpGhost: $('hpGhost'), slashFill: $('slashFill'),
@@ -278,10 +284,12 @@ async function boot() {
   let fovPunchT = 0, fovPunchApplied = 0, surge = 0, comboT = 0, comboHits = 0, comboDmg = 0;   // clash FX: FOV punch (s left / degrees currently added), speed-line surge, combo tracker
   let hitStopT = 0, shakeAmp = 0, dodgeFlashT = 0, xhairFlashing = false, flashDur = JUICE.dodgeFlash, flashCol = '#bff6ff', flashGlow = '#00e5ff', flashGlow2 = '#7fe9ff';   // Slice M1: hit-stop freeze (s), camera shake impulse (m), crosshair dodge flash (s)
   let swingP = -1;                                                  // YOUR swing progress this frame (-1 = not swinging): drives the camera roll + forward kick
+  let showDebug = false;                                            // F3: the raw movement telemetry line (#hud), hidden by default
+  let inGameT = 0, hintShown = true;                                // seconds in the current match (drives the controls-hint fade)
   const toast = (msg, t = 1.6) => { el.toast.textContent = msg; toastT = t; };
-  const hint = document.createElement('div');               // controls hint (bottom left); index.html is not touched
-  hint.textContent = 'LMB Slash (sliding: Uppercut | falling: Slam) | RMB Parry | E Grapple | Q/F Dodge | B Bot';
-  hint.style.cssText = 'position:fixed;left:14px;bottom:12px;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:.06em;color:rgba(255,255,255,.72);text-shadow:0 1px 3px #000;pointer-events:none;z-index:5;white-space:nowrap';
+  const hint = document.createElement('div');               // controls hint (bottom left); fades out after HINT_SECONDS in the match
+  hint.id = 'hint';
+  hint.textContent = 'LMB Slash (sliding: Uppercut | falling: Slam)  \u00b7  RMB Parry  \u00b7  E Grapple  \u00b7  Q/F Dodge  \u00b7  B Bot  \u00b7  F3 Debug';
   document.body.appendChild(hint);
 
   // ---- saved lobby choices: loadout (cosmetics), FOV, mouse sensitivity. Applied BEFORE the scene / camera rig exist so the very first frame already uses them. -----------------
@@ -569,6 +577,7 @@ async function boot() {
     for (const p of players) if (p.id !== id) addRemote(p);
     if (!localPuppet) localPuppet = view.addPuppet(cos); else localPuppet.setCosmetics(cos);
     joined = true; lastSnapT = 0; myKo = 0;
+    inGameT = 0;                                                       // the controls hint shows again for the first HINT_SECONDS of every match
     preview.stop();                                                    // the lobby preview stops drawing while you play
     applyRespawn(spawn, hp === undefined ? myMaxHp : hp);
     el.overlay.style.display = 'none'; setMsg('');
@@ -670,11 +679,12 @@ async function boot() {
     if (def) { def.flash(perfect ? 1 : 0.5); def.flashHit(0xffffff); }
     audio.play(perfect ? 'clang' : 'block', vol);
     if (point) {                                                     // clash visuals at the exact contact point
-      if (perfect) {                                                 // PERFECT parry: 360 degree cyan + gold burst and a big shock ring
-        view.spawnSparks(point, null, 0x00f5d4, 24, 'sphere'); view.spawnSparks(point, null, 0xffd24a, 20, 'sphere');
-        view.spawnClashWave(point, 0xffe38a, 1.6);
-      } else {                                                       // regular block: a short blue spray and a small ring
-        view.spawnSparks(point, null, 0x4d8dff, 10, 'sphere'); view.spawnClashWave(point, 0x4d8dff, 0.8);
+      if (perfect) {                                                 // PERFECT parry: 60-streak 360 degree cyan + gold burst (30 + 30) and a big double shock ring
+        view.spawnSparks(point, null, 0x00f5d4, 30, 'sphere'); view.spawnSparks(point, null, 0xffd24a, 30, 'sphere');
+        view.spawnClashWave(point, 0xffe38a, 2.1);
+        view.spawnClashWave(point, 0x00f5d4, 1.3);
+      } else {                                                       // regular block: a blue spray and a small double ring
+        view.spawnSparks(point, null, 0x4d8dff, 16, 'sphere'); view.spawnClashWave(point, 0x4d8dff, 0.9);
       }
     }
     if (!perfect) { if (meDef) toast('BLOCKED', 0.7); return; }
@@ -693,9 +703,9 @@ async function boot() {
     if (!joined) return;
     view.spawnShockwave(x, y, z, m(MELEE.diveRadius), 0.3);
     const gl = bladeGlow(attackerId);
-    view.spawnSparks({ x, y: y + 0.08, z }, null, gl, 30, 'ground');           // radial ground spray
-    view.spawnDust({ x, y, z }, 12);                                            // plus a heavy dust / ember puff
-    view.spawnClashWave({ x, y: y + 0.35, z }, gl, 1.9);
+    view.spawnSparks({ x, y: y + 0.08, z }, null, gl, 50, 'ground');           // 50-streak radial ground spray
+    view.spawnDust({ x, y, z }, 14);                                            // plus a heavy dust / ember puff
+    view.spawnClashWave({ x, y: y + 0.35, z }, gl, 2.4);
     const mine = attackerId === myId, f = feetPos(pv), near = mine ? 1 : Math.max(0, 1 - Math.hypot(x - f.x, z - f.z) / 25);
     audio.play('slam', mine ? 1 : Math.max(0.1, near));
     if (near > 0.05) shakeAmp = Math.max(shakeAmp, JUICE.shakeKO * (0.35 + 0.65 * near));
@@ -713,7 +723,7 @@ async function boot() {
     audio.play('phase');
     if (localPuppet) localPuppet.flash(0.7);
   }
-  function startFlare(col, glow, glow2, dur = PARRY.flareTime) { dodgeFlashT = flashDur = dur; flashCol = col; flashGlow = glow; flashGlow2 = glow2; }   // crosshair flare (dodge / parry)
+  function startFlare(col, glow, glow2, dur = PARRY.flareTime) { dodgeFlashT = flashDur = dur; flashCol = col; flashGlow = glow; flashGlow2 = glow2; }   // reticle flare (dodge / parry)
   function setHp(h) { myHp = Math.max(0, Math.min(myMaxHp, Number(h) || 0)); }
 
   // ================================================================ CLASH FX ================================================================
@@ -793,8 +803,9 @@ async function boot() {
     const c = contactPoint(attackerId, targetId);
     if (c) {
       const l = Math.hypot(kv.x, kv.y, kv.z) || 1;
-      view.spawnSparks(c, { x: kv.x / l, y: kv.y / l, z: kv.z / l }, gl, 12 + Math.round(power * 18) + (kill ? 8 : 0));   // a dense, hot spray along the knockback direction, in the blade's glow colour
-      view.spawnClashWave(c, gl, 0.7 + power * 0.9 + (kill ? 0.5 : 0));
+      // 22 .. 45 streaks along the knockback cone (22 at a light hit, +18 with power, +5 on a KO), in the blade's glow colour pushed toward white-hot
+      view.spawnSparks(c, { x: kv.x / l, y: kv.y / l, z: kv.z / l }, gl, Math.min(45, 22 + Math.round(power * 18) + (kill ? 5 : 0)));
+      view.spawnClashWave(c, gl, 0.9 + power * 1.1 + (kill ? 0.6 : 0));
     }
     const tp = targetId === myId ? localPuppet : (remotes.get(targetId) || {}).puppet;
     if (tp) tp.flashHit(kill || heavy ? 0xff2a3a : 0xffffff, kv.x, kv.z);        // the struck hull pulses crimson (heavy) or white and snaps back along the knockback for 120 ms
@@ -920,10 +931,44 @@ async function boot() {
   el.play.addEventListener('click', play);
   el.name.addEventListener('keydown', (e) => { if (e.code === 'Enter') play(); });
 
-  // ---- keys: R respawn, Tab scoreboard -------------------------------------------------------------------------------------------
+  // ---- RETURN TO LOBBY (pause prompt button) --------------------------------------------------------------------------------------
+  // Leaves the match cleanly: the socket is cycled (disconnect -> connect) so the server drops the old pod and broadcasts 'playerLeft'; a fresh 'join' follows when ENTER ARENA is pressed again.
+  // Everything match-local is torn down: remotes + their ragdolls + tethers, your own ragdoll / tumble / fall state, pending FX timers and the pod, then the lobby and its live preview come back.
+  function leaveToLobby() {
+    if (!joined) return;
+    joined = false; wantJoin = false; myId = null;
+    clearTimeout(joinTimer);
+    try { if (document.pointerLockElement) document.exitPointerLock(); } catch (e) { /* ignore */ }
+    // stop every active ragdoll and the local movement state
+    killLocalRagdoll();
+    awaiting = false; tumbling = false; tumbleT = 0; respawnWait = 0; forceFall = false;
+    me = newState(); me.locked = true;
+    if (localPuppet) { localPuppet.setAttack(-1); localPuppet.setGuard(0); localPuppet.setSpeed(0); localPuppet.setLean(0, 0); localPuppet.setMode('hidden'); }
+    view.setGrapple(0, null);
+    clearRemotes();
+    // reset match-only HUD / FX state
+    hitStopT = 0; shakeAmp = 0; fovPunchT = 0; swingP = -1; surge = 0; dodgeFlashT = 0; showBoard = false;
+    comboHits = 0; comboDmg = 0; comboT = 0; el.combo.classList.remove('show');
+    el.feed.replaceChildren(); el.toast.textContent = ''; toastT = 0; el.netWarn.style.display = 'none';
+    clearInput(true);
+    // cycle the socket so the server removes the old pod cleanly, then reconnect (no auto re-join: wantJoin is false)
+    socket.disconnect();
+    setTimeout(() => { if (!joined) socket.connect(); }, 60);
+    // show the lobby again and restart the live preview
+    placePlayer(pv, SPAWNS_M[0].x, SPAWNS_M[0].y, SPAWNS_M[0].z, false); lastSpawn = SPAWNS_M[0]; faceCenter(lastSpawn.x, lastSpawn.z); stepWorld(ctx);
+    el.play.disabled = false; el.play.textContent = 'ENTER ARENA'; setMsg('');
+    el.overlay.style.display = 'flex';
+    refreshLobby();
+    preview.start();
+  }
+  el.lobbyBtn.addEventListener('mousedown', (e) => e.preventDefault());     // never take keyboard focus (Space would re-click it)
+  el.lobbyBtn.addEventListener('click', leaveToLobby);
+
+  // ---- keys: R respawn, Tab scoreboard, F3 debug readout --------------------------------------------------------------------------
   let showBoard = false;
   window.addEventListener('keydown', (e) => {
     if (typingTarget(e)) return;
+    if (e.code === 'F3') { e.preventDefault(); if (!e.repeat) showDebug = !showDebug; return; }
     if (e.code === 'Tab') { e.preventDefault(); if (joined) showBoard = true; }
     if (e.code === 'KeyB' && !e.repeat && joined && document.pointerLockElement && socket.connected) { socket.emit('toggleBot'); toast('BOT TOGGLED', 1.2); }   // spawn / despawn the SPARRING BOT
     if (e.code === 'KeyR' && !e.repeat && joined && !awaiting && !tumbling) forceFall = true;       // "I am stuck": handled exactly like a fall
@@ -1005,7 +1050,7 @@ async function boot() {
   }
 
   // ---- HUD ------------------------------------------------------------------------------------------------------------------------
-  let netT = 0, boardT = 0, xhairText = '';
+  let netT = 0, boardT = 0, xhairState = '';
   function renderBoard() {
     const rows = [{ name: myName, color: cos.color, ko: myKo, ping: Math.round(ping), me: true }];
     for (const r of remotes.values()) rows.push({ name: r.name, color: r.color, ko: r.ko, ping: r.ping, me: false });
@@ -1025,7 +1070,12 @@ async function boot() {
   function updateHud(dt, hSpeed) {
     toastT = Math.max(0, toastT - dt);
     if (toastT <= 0 && el.toast.textContent) el.toast.textContent = '';
-    el.resume.style.display = joined && !document.pointerLockElement ? 'block' : 'none';
+    el.resume.style.display = joined && !document.pointerLockElement ? 'flex' : 'none';
+
+    // controls hint: shown for the first HINT_SECONDS of a match, then it fades away for good (until the next match)
+    if (joined) inGameT += dt;
+    const wantHint = joined && inGameT < HINT_SECONDS;
+    if (wantHint !== hintShown) { hintShown = wantHint; hint.style.opacity = wantHint ? '1' : '0'; }
 
     netT -= dt;
     if (netT <= 0) {
@@ -1036,15 +1086,19 @@ async function boot() {
     if (showBoard) { boardT -= dt; if (boardT <= 0) { boardT = 0.25; renderBoard(); } } else boardT = 0;
 
     const hs = me;
-    el.hud.textContent = !joined ? '' : 'spd ' + Math.round(hSpeed / SCALE) + '  runT ' + hs.runT.toFixed(2) + ' / ' + RUN.rampT +
-      '  BHOP ' + (hs.bhopChain > 0 ? 'x' + hs.bhopChain : '-') + (hs.bhopTimer > 0 ? ' (window)' : '') +
-      '  DASH ' + (hs.dashT > 0 ? 'GO' : hs.dashCd > 0 ? hs.dashCd.toFixed(1) + 's' : 'ready') +
-      '  AIRJ ' + hs.airJumpsLeft +
-      '  GRAPPLE ' + (hs.grappleActive ? 'GO' : hs.grappleCd > 0 ? hs.grappleCd.toFixed(1) + 's' : 'ready') +
-      (hs.wallRunning ? '  WALLRUN' : hs.regrabTimer > 0 ? '  regrab ' + hs.regrabTimer.toFixed(2) + 's' : '') +
-      (hs.sliding ? '  SLIDE' : '') + (hs.slideBoostCd > 0 ? '  slideboost ' + hs.slideBoostCd.toFixed(2) + 's' : '  slideboost ready') +
-      '  SLASH ' + (hs.attackCd > 0 ? hs.attackCd.toFixed(2) + 's' : 'ready') + (hs.dodgeT > 0 ? '  PHASE' : '') +
-      '  PARRY ' + (hs.parryT > 0 ? (hs.parryElapsed <= PARRY.perfectWindow ? 'PERFECT' : 'GUARD') : hs.parryCd > 0 ? hs.parryCd.toFixed(2) + 's' : 'ready');
+    // raw movement telemetry: hidden unless F3 is on (and only built while visible)
+    if (showDebug && joined) {
+      el.hud.classList.add('on');
+      el.hud.textContent = 'spd ' + Math.round(hSpeed / SCALE) + '  runT ' + hs.runT.toFixed(2) + ' / ' + RUN.rampT +
+        '  BHOP ' + (hs.bhopChain > 0 ? 'x' + hs.bhopChain : '-') + (hs.bhopTimer > 0 ? ' (window)' : '') +
+        '  DASH ' + (hs.dashT > 0 ? 'GO' : hs.dashCd > 0 ? hs.dashCd.toFixed(1) + 's' : 'ready') +
+        '  AIRJ ' + hs.airJumpsLeft +
+        '  GRAPPLE ' + (hs.grappleActive ? 'GO' : hs.grappleCd > 0 ? hs.grappleCd.toFixed(1) + 's' : 'ready') +
+        (hs.wallRunning ? '  WALLRUN' : hs.regrabTimer > 0 ? '  regrab ' + hs.regrabTimer.toFixed(2) + 's' : '') +
+        (hs.sliding ? '  SLIDE' : '') + (hs.slideBoostCd > 0 ? '  slideboost ' + hs.slideBoostCd.toFixed(2) + 's' : '  slideboost ready') +
+        '  SLASH ' + (hs.attackCd > 0 ? hs.attackCd.toFixed(2) + 's' : 'ready') + (hs.dodgeT > 0 ? '  PHASE' : '') +
+        '  PARRY ' + (hs.parryT > 0 ? (hs.parryElapsed <= PARRY.perfectWindow ? 'PERFECT' : 'GUARD') : hs.parryCd > 0 ? hs.parryCd.toFixed(2) + 's' : 'ready');
+    } else if (el.hud.classList.contains('on')) el.hud.classList.remove('on');
 
     // HP bar (bottom centre): the fill snaps down at once, the pale ghost trails behind (CSS transition); colour steps cyan -> amber -> coral
     el.hpBox.style.display = joined ? 'block' : 'none';
@@ -1060,19 +1114,20 @@ async function boot() {
       el.slashFill.style.transform = 'scaleX(' + (1 - Math.max(0, Math.min(1, hs.attackCd / slashCd))).toFixed(3) + ')';   // slash cooldown line fills while the blade recharges
     }
 
-    const gtxt = !joined ? '' : hs.grappleActive ? 'HOOKED' : hs.grappleCd > 0 ? 'GRAPPLE ' + hs.grappleCd.toFixed(1) + 's' : 'GRAPPLE READY';
-    if (gtxt !== xhairText) {
-      xhairText = gtxt; el.gstat.textContent = gtxt;
-      el.xhair.style.background = hs.grappleActive ? '#7fe9ff' : hs.grappleCd > 0 ? '#ff6b6b' : '#fff';
+    // RETICLE = grapple state (no text): cyan ring + dot when ready, dim slate on cooldown, bright pulsing ring while hooked (all in CSS, driven by two classes)
+    const xs = !joined ? 'ready' : hs.grappleActive ? 'hooked' : hs.grappleCd > 0 ? 'cd' : 'ready';
+    if (xs !== xhairState) {
+      xhairState = xs;
+      el.xhair.classList.toggle('cd', xs === 'cd'); el.xhair.classList.toggle('hooked', xs === 'hooked');
     }
-    // "DODGED!" crosshair flash: the dot swells and glows cyan, then settles back (the normal grapple colour is re-applied through xhairText)
+    // "DODGED!" / "PARRIED!" reticle flare: the dot swells and glows, then settles back to its grapple-state style (the inline overrides are cleared)
     if (dodgeFlashT > 0) {
       dodgeFlashT = Math.max(0, dodgeFlashT - dt);
       const f = dodgeFlashT / flashDur;
       el.xhair.style.background = flashCol; el.xhair.style.transform = 'scale(' + (1 + 2.6 * f).toFixed(2) + ')';
       el.xhair.style.boxShadow = '0 0 0 1px rgba(0, 0, 0, .7), 0 0 ' + Math.round(10 + 22 * f) + 'px ' + flashGlow + ', 0 0 ' + Math.round(6 + 16 * f) + 'px ' + flashGlow2;
       xhairFlashing = true;
-    } else if (xhairFlashing) { xhairFlashing = false; el.xhair.style.transform = ''; el.xhair.style.boxShadow = ''; xhairText = ''; }
+    } else if (xhairFlashing) { xhairFlashing = false; el.xhair.style.background = ''; el.xhair.style.transform = ''; el.xhair.style.boxShadow = ''; }
   }
 
   // ---- render loop: accumulate real time, run whole ticks, then draw -----------------------------------------------------------------
@@ -1148,7 +1203,7 @@ async function boot() {
       else if (hadPunch) view.camera.updateProjectionMatrix();
     }
     view.setFocus(focus);
-    audio.setMotion(hSpeed / SCALE, me.sliding && hv.player.grounded && !localRag, joined && !awaiting && !tumbling && !localRag && hv.player.grounded, dt);   // slide scrape + high-speed wind loops, and boot footsteps paced by ground speed
+    audio.setMotion(hSpeed / SCALE, joined && me.sliding && hv.player.grounded && !localRag, joined && !awaiting && !tumbling && !localRag && hv.player.grounded, dt);   // slide scrape + high-speed wind loops, and boot footsteps paced by ground speed
     updateHud(dt, hSpeed);
     updateFx(dt, hSpeed / SCALE);
 

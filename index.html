@@ -7,13 +7,14 @@
 <title>Puppet Rush</title>
 <style>
   :root {
-    --glass: rgba(10, 14, 22, 0.78);
-    --edge: rgba(255, 255, 255, 0.12);
+    --glass: rgba(9, 13, 22, 0.58);          /* translucent dark obsidian */
+    --edge: rgba(255, 255, 255, 0.08);       /* crisp 1px hairline */
     --ink: #e6ecf5;
     --dim: #8793a6;
-    --cyan: #00e5ff;
+    --cyan: #22d3ee;
     --amber: #ffaa00;
     --coral: #ff7b5e;
+    --slate: #64748b;
     --font: Inter, system-ui, monospace;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     color-scheme: dark;
@@ -22,65 +23,79 @@
   canvas { display: block; }
   .hud { position: fixed; pointer-events: none; user-select: none; z-index: 5; font-variant-numeric: tabular-nums; }
 
-  /* shared dark frosted glass: every HUD panel, the scoreboard and the lobby */
+  /* shared obsidian glass: every HUD panel, the scoreboard and the lobby */
   #hud, #net, #toast, #resume, #netWarn, #scoreboard, #lobby, #hpBox, #killFeed .kf {
     background: var(--glass);
     border: 1px solid var(--edge);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-    box-shadow: 0 10px 34px rgba(0, 0, 0, .45);
+    -webkit-backdrop-filter: blur(10px) saturate(1.1);
+    backdrop-filter: blur(10px) saturate(1.1);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
   }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    #hud, #net, #toast, #resume, #netWarn, #scoreboard, #lobby, #hpBox, #killFeed .kf { background: rgba(10, 14, 22, 0.94); }
+    #hud, #net, #toast, #resume, #netWarn, #scoreboard, #lobby, #hpBox, #killFeed .kf { background: rgba(9, 13, 22, 0.9); }
   }
   /* small pill panels: hidden while empty so no blank glass is ever drawn */
-  #hud:empty, #net:empty, #toast:empty { display: none; }
+  #net:empty, #toast:empty { display: none; }
   #hud, #net, #toast, #resume, #netWarn { padding: 6px 11px; border-radius: 4px; font-size: 12px; line-height: 1.45; }
 
-  /* movement tuning readout, top left (cyan edge) */
-  #hud { left: 12px; top: 12px; color: #ffcfa8; font-family: var(--mono); font-size: 11.5px; border-left: 2px solid var(--cyan); }
+  /* raw movement telemetry: OFF by default, toggled with F3 (main.js adds .on) */
+  #hud { display: none; left: 12px; top: 12px; color: #cbd5e1; font-family: var(--mono); font-size: 11px; border-left: 1px solid var(--cyan); }
+  #hud.on { display: block; }
 
-  /* player count + ping, TOP RIGHT (amber edge); the kill feed starts just below it.
+  /* player count + ping, TOP RIGHT; the kill feed starts just below it.
      !important so a script that positions the box inline cannot drag it back to the bottom-left corner. */
-  #net { right: 12px !important; top: 12px !important; left: auto !important; bottom: auto !important; text-align: right; color: var(--dim); letter-spacing: 1.5px; font-size: 11px;
-    border-left: 0; border-right: 2px solid var(--amber); }
+  #net { right: 12px !important; top: 12px !important; left: auto !important; bottom: auto !important; text-align: right; color: var(--dim); letter-spacing: 1.5px; font-size: 10.5px;
+    border-left: 0; border-right: 1px solid rgba(255, 170, 0, .55); }
 
   /* connection warning, top centre */
   #netWarn { left: 50%; top: 14px; transform: translateX(-50%); white-space: nowrap; text-align: center; color: var(--coral); font-size: 13px; font-weight: 700;
     letter-spacing: 2px; border-color: rgba(255, 123, 94, .45); display: none; }
 
-  /* crosshair + grapple status, centre */
-  #crosshair { left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: #fff;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, .7), 0 0 9px var(--cyan); }
-  #grappleStatus { left: 50%; top: 50%; margin-top: 15px; transform: translateX(-50%); font: 600 10.5px var(--font); letter-spacing: 2px;
-    color: var(--cyan); text-shadow: 0 0 6px rgba(0, 229, 255, .45), 0 1px 3px #000; white-space: nowrap; }
+  /* RETICLE: a small dot inside a thin ring. Grapple state lives in the reticle itself (no text):
+       ready  = crisp glowing cyan   |   .cd = dim slate (cooldown)   |   .hooked = bright pulsing ring
+     main.js only toggles the .cd / .hooked classes and, for the dodge / parry flare, overrides background / transform / box-shadow inline for a moment. */
+  #crosshair { left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: var(--cyan);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .65), 0 0 8px rgba(34, 211, 238, .75);
+    transition: background .14s, box-shadow .14s; }
+  #crosshair::after { content: ""; position: absolute; left: -8px; top: -8px; right: -8px; bottom: -8px; border-radius: 50%;
+    border: 1px solid rgba(34, 211, 238, .5); box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); transition: border-color .14s, opacity .14s; }
+  #crosshair.cd { background: var(--slate); box-shadow: 0 0 0 1px rgba(0, 0, 0, .65), 0 0 4px rgba(100, 116, 139, .3); }
+  #crosshair.cd::after { border-color: rgba(100, 116, 139, .3); }
+  #crosshair.hooked { background: #ecfeff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 14px rgba(103, 232, 249, 1), 0 0 26px rgba(34, 211, 238, .7); }
+  #crosshair.hooked::after { border-color: rgba(165, 243, 252, .95); animation: xhook .32s ease-in-out infinite alternate; }
+  @keyframes xhook { from { transform: scale(.82); opacity: 1; } to { transform: scale(1.35); opacity: .55; } }
 
   /* small event line */
-  #toast { left: 50%; top: 60px; transform: translateX(-50%); white-space: nowrap; text-align: center; color: #ffcfa8; font-size: 13px;
-    border-bottom: 2px solid var(--amber); }
+  #toast { left: 50%; top: 60px; transform: translateX(-50%); white-space: nowrap; text-align: center; color: #e2e8f0; font-size: 12.5px; letter-spacing: 1px;
+    border-bottom: 1px solid rgba(255, 170, 0, .6); }
 
-  /* shown while the mouse is not captured during play */
-  #resume { left: 50%; bottom: 96px; transform: translateX(-50%); white-space: nowrap; text-align: center; color: var(--ink); font-size: 12px; letter-spacing: 3px;
-    border-bottom: 2px solid var(--cyan); display: none; }
+  /* pause prompt: shown while the mouse is not captured during play (Esc). The prompt itself lets clicks fall through to the canvas (re-capture);
+     only the lobby button takes clicks. */
+  #resume { left: 50%; bottom: 96px; transform: translateX(-50%); white-space: nowrap; text-align: center; color: var(--ink); font-size: 11.5px; letter-spacing: 3px;
+    border-bottom: 1px solid rgba(34, 211, 238, .6); display: none; flex-direction: column; align-items: center; gap: 10px; padding: 9px 16px 12px; }
+  #resume #lobbyBtn { pointer-events: auto; cursor: pointer; padding: 8px 18px; border-radius: 3px; background: rgba(9, 13, 22, .7); color: #cbd5e1;
+    border: 1px solid rgba(255, 255, 255, .16); font: 600 10.5px var(--font); letter-spacing: 2.5px; transition: border-color .15s, color .15s, background .15s; }
+  #resume #lobbyBtn:hover { color: #fff; border-color: var(--cyan); background: rgba(34, 211, 238, .12); }
+  #resume #lobbyBtn:active { transform: translateY(1px); }
 
-  /* HP bar, bottom centre: dark glass, a bright fill that changes colour with health, and a pale "ghost" that trails behind after damage.
-     The thin line under it is the slash cooldown (fills while the blade recharges). */
-  #hpBox { left: 50%; bottom: 22px; transform: translateX(-50%); width: min(360px, calc(100vw - 32px)); box-sizing: border-box; padding: 7px 10px 8px; border-radius: 5px;
+  /* HP bar, bottom centre: slim obsidian glass, a fill that changes colour with health and a pale "ghost" that trails behind after damage.
+     The hairline under it is the slash recharge (fills while the blade recharges). */
+  #hpBox { left: 50%; bottom: 22px; transform: translateX(-50%); width: min(320px, calc(100vw - 32px)); box-sizing: border-box; padding: 6px 10px 7px; border-radius: 4px;
     display: none; }
-  #hpBox .top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; font-size: 10px; font-weight: 700; letter-spacing: 2.5px; color: var(--dim); }
-  #hpBox .top b { color: var(--ink); font: 700 15px var(--mono); letter-spacing: 1px; }
-  #hpBox .top b small { color: var(--dim); font-size: 10px; letter-spacing: 2px; margin-left: 3px; }
-  #hpTrack { position: relative; height: 10px; border-radius: 2px; background: rgba(0, 0, 0, .55); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); overflow: hidden; }
-  #hpGhost, #hpFill { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; transform-origin: 0 50%; border-radius: 2px; }
-  #hpGhost { background: rgba(255, 255, 255, .55); transition: transform .5s ease-out .25s; }
-  #hpFill { background: linear-gradient(90deg, #00b8d4, var(--cyan)); box-shadow: 0 0 10px rgba(0, 229, 255, .55); transition: transform .12s ease-out, background .2s; }
-  #hpBox.mid #hpFill { background: linear-gradient(90deg, #e08a00, var(--amber)); box-shadow: 0 0 10px rgba(255, 170, 0, .55); }
-  #hpBox.low #hpFill { background: linear-gradient(90deg, #d9402a, var(--coral)); box-shadow: 0 0 12px rgba(255, 123, 94, .7); }
-  #hpBox.low { border-color: rgba(255, 123, 94, .5); animation: hplow 0.9s ease-in-out infinite; }
+  #hpBox .top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; font-size: 9.5px; font-weight: 600; letter-spacing: 2.5px; color: var(--dim); }
+  #hpBox .top b { color: var(--ink); font: 600 14px var(--mono); letter-spacing: 1px; }
+  #hpBox .top b small { color: var(--dim); font-size: 9.5px; letter-spacing: 2px; margin-left: 3px; }
+  #hpTrack { position: relative; height: 6px; border-radius: 1px; background: rgba(0, 0, 0, .5); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); overflow: hidden; }
+  #hpGhost, #hpFill { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; transform-origin: 0 50%; border-radius: 1px; }
+  #hpGhost { background: rgba(255, 255, 255, .45); transition: transform .5s ease-out .25s; }
+  #hpFill { background: linear-gradient(90deg, #0891b2, var(--cyan)); box-shadow: 0 0 8px rgba(34, 211, 238, .45); transition: transform .12s ease-out, background .2s; }
+  #hpBox.mid #hpFill { background: linear-gradient(90deg, #d97706, var(--amber)); box-shadow: 0 0 8px rgba(255, 170, 0, .45); }
+  #hpBox.low #hpFill { background: linear-gradient(90deg, #d9402a, var(--coral)); box-shadow: 0 0 10px rgba(255, 123, 94, .6); }
+  #hpBox.low { border-color: rgba(255, 123, 94, .4); animation: hplow 0.9s ease-in-out infinite; }
   #hpBox.hit { animation: hpshake .22s ease-out; }
-  #slashTrack { height: 2px; margin-top: 6px; border-radius: 1px; background: rgba(255, 255, 255, .08); overflow: hidden; }
-  #slashFill { height: 100%; width: 100%; transform-origin: 0 50%; background: var(--cyan); opacity: .8; }
-  @keyframes hplow { 50% { box-shadow: 0 10px 34px rgba(0, 0, 0, .45), 0 0 22px rgba(255, 123, 94, .35); } }
+  #slashTrack { height: 1px; margin-top: 5px; background: rgba(255, 255, 255, .07); overflow: hidden; }
+  #slashFill { height: 100%; width: 100%; transform-origin: 0 50%; background: var(--cyan); opacity: .75; }
+  @keyframes hplow { 50% { box-shadow: 0 6px 24px rgba(0, 0, 0, .35), 0 0 18px rgba(255, 123, 94, .3); } }
   @keyframes hpshake { 0% { transform: translateX(-50%) translateY(0); } 25% { transform: translateX(calc(-50% - 4px)) translateY(2px); } 60% { transform: translateX(calc(-50% + 3px)); } 100% { transform: translateX(-50%); } }
 
   /* hit-marker: four ticks round the crosshair that pop and fade on every slash that lands; gold + bigger on a KO */
@@ -113,26 +128,30 @@
   }
 
   /* kill feed, top right under the PLAYERS / PING box: newest on top, each entry fades out after ~5 s */
-  #killFeed { right: 12px; top: 50px; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; max-width: 46vw; }
-  #killFeed .kf { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 4px; font-size: 12.5px; font-weight: 600; white-space: nowrap;
-    border-right: 2px solid var(--cyan); animation: kfin .18s ease-out, kfout .5s ease-in 5s forwards; }
-  #killFeed .kf.me { border-right-color: var(--amber); box-shadow: 0 10px 34px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 170, 0, .35); }
+  #killFeed { right: 12px; top: 46px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 46vw; }
+  #killFeed .kf { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 3px; font-size: 12px; font-weight: 500; white-space: nowrap; color: #dbe4f0;
+    border-right: 1px solid rgba(34, 211, 238, .6); animation: kfin .18s ease-out, kfout .5s ease-in 5s forwards; }
+  #killFeed .kf.me { border-right-color: var(--amber); box-shadow: 0 6px 24px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(255, 170, 0, .25); }
   #killFeed .kf .nm { display: inline-flex; align-items: center; gap: 6px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
-  #killFeed .kf .sw { width: 9px; height: 9px; border-radius: 2px; flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .25); }
-  #killFeed .kf .ic { color: var(--cyan); font-family: var(--mono); font-size: 12px; letter-spacing: 1px; }
+  #killFeed .kf .sw { width: 8px; height: 8px; border-radius: 2px; flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .2); }
+  #killFeed .kf .ic { color: var(--cyan); font-family: var(--mono); font-size: 10.5px; letter-spacing: 1.5px; }
   #killFeed .kf.void .ic { color: var(--coral); }
   @keyframes kfin { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
   @keyframes kfout { to { opacity: 0; transform: translateX(10px); } }
 
   /* Tab-held scoreboard */
-  #scoreboard { left: 50%; top: 18%; transform: translateX(-50%); width: 420px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 12px 14px;
-    border-radius: 6px; color: var(--ink); font-size: 13px; display: none; }
+  #scoreboard { left: 50%; top: 18%; transform: translateX(-50%); width: 400px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 10px 12px;
+    border-radius: 5px; color: var(--ink); font-size: 12.5px; display: none; }
   #scoreboard .row { display: grid; grid-template-columns: 1fr 60px 70px; align-items: center; padding: 5px 8px; border-radius: 3px; }
-  #scoreboard .row.head { color: var(--dim); font-size: 10px; letter-spacing: 2.5px; border-bottom: 1px solid var(--edge); border-radius: 0; margin-bottom: 4px; padding-bottom: 7px; }
-  #scoreboard .row.me { color: #fff; font-weight: 700; background: linear-gradient(90deg, rgba(0, 229, 255, .16), rgba(0, 229, 255, 0)); box-shadow: inset 2px 0 0 var(--cyan); }
+  #scoreboard .row.head { color: var(--dim); font-size: 9.5px; letter-spacing: 2.5px; border-bottom: 1px solid var(--edge); border-radius: 0; margin-bottom: 4px; padding-bottom: 7px; }
+  #scoreboard .row.me { color: #fff; font-weight: 600; background: linear-gradient(90deg, rgba(34, 211, 238, .13), rgba(34, 211, 238, 0)); box-shadow: inset 1px 0 0 var(--cyan); }
   #scoreboard .nm { display: flex; align-items: center; gap: 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  #scoreboard .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .25); }
+  #scoreboard .sw { width: 9px; height: 9px; border-radius: 2px; flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .2); }
   #scoreboard .n { text-align: right; font-family: var(--mono); }
+
+  /* controls hint (created by main.js, bottom left): fades away after 8 s in the match */
+  #hint { position: fixed; left: 14px; bottom: 12px; font: 500 11px/1.2 var(--font); letter-spacing: .06em; color: rgba(148, 163, 184, .7); text-shadow: 0 1px 3px #000;
+    pointer-events: none; z-index: 5; white-space: nowrap; transition: opacity 1.2s ease; }
 
   /* ---- CLASH FX overlay: speed lines, edge flashes, floating damage numbers, combo badge. pointer-events none, below the HUD panels, only opacity / transform animate (compositor-only). ---- */
   #fxOverlay { position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; user-select: none; }
@@ -155,8 +174,8 @@
   #floaters .dn.heavy { color: #fbbf24; font-size: 28px; text-shadow: 0 0 12px rgba(251,191,36,.85), 0 2px 0 #000; }
   #floaters .dn.ko { color: #ff4d4d; font-size: 34px; letter-spacing: 3px; text-shadow: 0 0 14px rgba(251,191,36,.95), 0 0 3px #fbbf24, 0 2px 0 #000; }
   #combo { position: absolute; left: 50%; top: calc(50% + 44px); transform: translateX(-50%); display: none; padding: 4px 12px; border-radius: 3px; white-space: nowrap;
-    font: 800 15px var(--font); letter-spacing: 2.5px; color: #fbbf24; background: var(--glass); border: 1px solid rgba(251,191,36,.35); border-bottom: 2px solid #fbbf24;
-    text-shadow: 0 0 10px rgba(251,191,36,.6); box-shadow: 0 6px 22px rgba(0,0,0,.45); }
+    font: 700 14px var(--font); letter-spacing: 2.5px; color: #fbbf24; background: var(--glass); border: 1px solid rgba(251,191,36,.3); border-bottom: 1px solid #fbbf24;
+    text-shadow: 0 0 10px rgba(251,191,36,.6); box-shadow: 0 6px 22px rgba(0,0,0,.4); }
   #combo.show { display: block; }
   #combo.pop { animation: combopop .18s ease-out; }
   @keyframes combopop { 0% { transform: translateX(-50%) scale(1.45); } 100% { transform: translateX(-50%) scale(1); } }
@@ -168,7 +187,7 @@
       linear-gradient(180deg, rgba(9, 13, 22, .93), rgba(26, 36, 54, .86));
     -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   #lobby { position: relative; display: grid; grid-template-columns: 1.05fr 1fr; width: min(1040px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto;
-    border-radius: 8px; color: var(--ink); box-shadow: 0 24px 70px rgba(0, 0, 0, .6); }
+    border-radius: 8px; color: var(--ink); background: rgba(9, 13, 22, .78); box-shadow: 0 24px 70px rgba(0, 0, 0, .6); }
   #lobby::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, var(--cyan), var(--amber)); z-index: 1; }
   #lobby .col { padding: 26px 28px 24px; box-sizing: border-box; min-width: 0; }
   #lobby .left { border-right: 1px solid var(--edge); }
@@ -176,13 +195,13 @@
     #lobby { grid-template-columns: 1fr; }
     #lobby .left { border-right: 0; border-bottom: 1px solid var(--edge); }
   }
-  #lobby h1 { margin: 0 0 4px; font-size: 26px; font-weight: 800; letter-spacing: 6px; color: #fff; text-shadow: 0 0 18px rgba(0, 229, 255, .25); }
+  #lobby h1 { margin: 0 0 4px; font-size: 26px; font-weight: 800; letter-spacing: 6px; color: #fff; text-shadow: 0 0 18px rgba(34, 211, 238, .25); }
   #lobby .sub { color: var(--amber); font-size: 10.5px; font-weight: 600; letter-spacing: 3.5px; margin-bottom: 18px; }
   #lobby label, #lobby .lbl { display: block; color: var(--dim); font-size: 10px; font-weight: 600; letter-spacing: 2.5px; margin: 0 0 6px; }
   #lobby .sec { margin-bottom: 14px; }
   #nameInput { width: 100%; box-sizing: border-box; padding: 10px 12px; background: rgba(4, 7, 12, .6); border: 1px solid var(--edge); border-radius: 4px;
     color: #fff; font: 15px var(--font); outline: none; transition: border-color .15s, box-shadow .15s; }
-  #nameInput:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(0, 229, 255, .14); }
+  #nameInput:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(34, 211, 238, .14); }
   .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
   .swatches button { width: 28px; height: 28px; padding: 0; border-radius: 6px; border: 2px solid transparent; cursor: pointer; box-shadow: 0 0 0 1px rgba(255, 255, 255, .22); transition: transform .12s; }
   .swatches button:hover { transform: translateY(-1px); }
@@ -191,13 +210,13 @@
   .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .seg button { padding: 9px 4px; background: rgba(4, 7, 12, .6); border: 1px solid var(--edge); border-radius: 4px; color: var(--dim); font: 600 12px var(--font); cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
   .seg button:hover { color: var(--ink); }
-  .seg button.sel { color: #fff; border-color: var(--cyan); background: rgba(0, 229, 255, .12); box-shadow: inset 0 0 0 1px rgba(0, 229, 255, .3); }
+  .seg button.sel { color: #fff; border-color: var(--cyan); background: rgba(34, 211, 238, .12); box-shadow: inset 0 0 0 1px rgba(34, 211, 238, .3); }
   .slider { display: grid; grid-template-columns: 1fr 54px; align-items: center; gap: 10px; margin-bottom: 8px; }
   .slider .lbl { margin: 0; grid-column: 1 / -1; display: flex; justify-content: space-between; }
   .slider input[type=range] { width: 100%; accent-color: var(--cyan); }
   .slider output { color: var(--ink); font: 600 12px var(--mono); text-align: right; }
   #previewWrap { position: relative; height: 290px; border-radius: 6px; border: 1px solid var(--edge); overflow: hidden;
-    background: radial-gradient(ellipse 70% 60% at 50% 55%, rgba(0, 229, 255, .12), rgba(0, 0, 0, 0) 70%), rgba(4, 7, 12, .55); }
+    background: radial-gradient(ellipse 70% 60% at 50% 55%, rgba(34, 211, 238, .12), rgba(0, 0, 0, 0) 70%), rgba(4, 7, 12, .55); }
   #previewCanvas { width: 100%; height: 100%; display: block; }
   #previewName { position: absolute; left: 12px; top: 10px; color: var(--dim); font-size: 10px; letter-spacing: 2.5px; font-weight: 600; pointer-events: none; }
   #previewName b { color: #fff; font-weight: 700; }
@@ -205,12 +224,12 @@
   #perk b { color: var(--amber); font-weight: 600; }
   .stat { display: grid; grid-template-columns: 96px 1fr 58px; align-items: center; gap: 10px; margin: 6px 0; font-size: 11px; letter-spacing: 1.5px; color: var(--dim); }
   .stat .bar { height: 8px; border-radius: 2px; background: rgba(0, 0, 0, .55); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); overflow: hidden; }
-  .stat .bar i { display: block; height: 100%; width: 0; border-radius: 2px; background: linear-gradient(90deg, #00b8d4, var(--cyan)); transition: width .25s ease-out; }
+  .stat .bar i { display: block; height: 100%; width: 0; border-radius: 2px; background: linear-gradient(90deg, #0891b2, var(--cyan)); transition: width .25s ease-out; }
   .stat output { text-align: right; color: var(--ink); font: 600 11px var(--mono); letter-spacing: 0; }
-  #playBtn { width: 100%; margin-top: 14px; padding: 15px; background: linear-gradient(180deg, #1aeaff, #00c8e4); border: 0; border-radius: 4px; color: #031017;
-    font: 800 16px var(--font); letter-spacing: 6px; cursor: pointer; box-shadow: 0 0 0 1px rgba(0, 229, 255, .5), 0 8px 26px rgba(0, 229, 255, .22);
+  #playBtn { width: 100%; margin-top: 14px; padding: 15px; background: linear-gradient(180deg, #3be0f5, #14b8d4); border: 0; border-radius: 4px; color: #031017;
+    font: 800 16px var(--font); letter-spacing: 6px; cursor: pointer; box-shadow: 0 0 0 1px rgba(34, 211, 238, .5), 0 8px 26px rgba(34, 211, 238, .22);
     transition: box-shadow .15s, transform .15s; }
-  #playBtn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 0 0 1px rgba(0, 229, 255, .8), 0 10px 32px rgba(0, 229, 255, .38); }
+  #playBtn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 0 0 1px rgba(34, 211, 238, .8), 0 10px 32px rgba(34, 211, 238, .38); }
   #playBtn:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
   #playBtn:disabled { opacity: .5; cursor: default; }
   #overlayMsg { min-height: 16px; margin-top: 8px; color: var(--coral); font-size: 12px; text-align: center; }
@@ -224,7 +243,6 @@
 <div id="net" class="hud"></div>
 <div id="netWarn" class="hud">DISCONNECTED - reconnecting...</div>
 <div id="crosshair" class="hud"></div>
-<div id="grappleStatus" class="hud"></div>
 <div id="hitmarker" class="hud"><i></i><i></i><i></i><i></i></div>
 <div id="hurt" class="hud"></div>
 <div id="fxOverlay" aria-hidden="true">
@@ -241,7 +259,10 @@
   <div id="slashTrack"><div id="slashFill"></div></div>
 </div>
 <div id="toast" class="hud"></div>
-<div id="resume" class="hud">CLICK TO CAPTURE MOUSE</div>
+<div id="resume" class="hud">
+  <span>CLICK TO CAPTURE MOUSE</span>
+  <button id="lobbyBtn" type="button" tabindex="-1">CHANGE LOADOUT / LOBBY</button>
+</div>
 <div id="scoreboard" class="hud">
   <div class="row head"><span>PLAYER</span><span class="n">KOs</span><span class="n">PING</span></div>
   <div id="sbRows"></div>
@@ -310,6 +331,7 @@
         <b>E</b><span>grapple (hold)</span>
         <b>R</b><span>stuck? respawn</span>
         <b>Tab</b><span>scoreboard</span>
+        <b>F3</b><span>debug readout</span>
         <b>M</b><span>mute</span>
       </div>
     </div>
