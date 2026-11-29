@@ -196,7 +196,7 @@ export const MELEE = {
   reach: 135,          // old units (4.5 m): forward reach of the cleave (measured to the target's capsule axis, + the target's radius on the server)
   coneCos: 0.65,       // cosine of the half-angle of the cleave cone (~50 degrees each side): generous, the lunge does the rest
   cooldown: 0.68,      // s between slashes (client gate + server gate), x the blade's cdMult
-  attackTime: 0.42,    // s the blade swing lasts (player state `attackT`, drives the swing in scene.js): 120 ms visible PULLBACK windup (SLASH.p0 = 0.40, the telegraph glint) + 180 ms cleave sweep / recovery. The server lands the hit 120 ms after the 'slash' request, i.e. exactly when the sweep starts
+  attackTime: 0.36,    // s the blade swing lasts (player state `attackT`, drives the swing in scene.js): 120 ms visible PULLBACK windup (SLASH.p0 = 0.40, the telegraph glint) + 180 ms cleave sweep / recovery. The server lands the hit 120 ms after the 'slash' request, i.e. exactly when the sweep starts
   baseDmg: 22,         // damage of a slash at (or below) dmgSpeedMin
   maxDmg: 52,          // damage of a slash at (or above) dmgSpeedMax
   dmgSpeedMin: 360,    // units / s: horizontal speed where the damage / knockback scaling starts
@@ -205,7 +205,7 @@ export const MELEE = {
   maxKnock: 880,       // units / s of knockback at dmgSpeedMax: blasts opponents off the roof
   knockUp: 0.3,        // upward launch = knockUp * horizontal knockback, so a victim leaves the floor (no ground friction) and carries
   lungeSpeed: 560,     // units / s: magnetic lunge speed (never lowers a faster speed), x the blade's lungeMult
-  lungeDuration: 0.22, // s the lunge lasts (shortened so you stop standOff short of a locked target)
+  lungeDuration: 0.14, // s the lunge lasts (shortened so you stop standOff short of a locked target)
   standOff: 36,        // old units (0.9 m): a magnetic lunge stops this far from the target it locked, so you never overshoot through them
   hitStun: 0.25,       // s a victim cannot steer after any hit (knockback plays out under normal gravity)
   tumbleKnock: 640,    // units / s: a hit with at least this knockback sends the victim's pod tumbling (ragdoll) instead of just a stagger
