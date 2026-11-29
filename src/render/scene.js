@@ -45,7 +45,7 @@ import DISTRICT_MAP, { PALETTE, floorSlabs, rampSpan, boxSpan } from '../game/ma
 // ---- look tuning (everything the twilight mood depends on lives here) --------------------------------------------------------
 const TRIM_COLOR = 0x5b6577, TILE_M = 5, PANEL_M = 2.5;                    // cool dark steel coping trim; floor grid tile (metres); panel texture tile on boxes / ramps (metres)
 const SKY_STOPS = [[0, '#090e1a'], [0.5, '#162238'], [1, '#2a3750']];      // deep indigo zenith -> mid-sky -> misty slate horizon (screen space, top -> bottom)
-const FOG = { color: 0x162033, density: 0.0155 };                           // rich twilight haze across the platform: cuts far visibility and makes glows, blades, and embers shine
+const FOG = { color: 0x1e293b, near: 140, far: 440 };                       // twilight horizon mist: keeps the entire rooftop and glowing city skyline crisp
 const SUN = { color: 0xdbeafe, intensity: 1.75, offset: [34, 70, 24] };     // crisp cool moonlight, high in the sky: short, hard shadows
 const HEMI = { sky: 0x64748b, ground: 0x1e293b, intensity: 1.35 };          // balanced cool fill: shadowed faces stay readable, but the roof stays dark
 const EXPOSURE = 0.9;                                                       // used only with the neutral tone mapper (hue-preserving highlight roll-off); see createScene
@@ -1054,7 +1054,7 @@ export function createScene() {
   sg.fillStyle = grad; sg.fillRect(0, 0, 2, 512);
   const skyTex = new THREE.CanvasTexture(sky); skyTex.colorSpace = THREE.SRGBColorSpace;
   scene.background = skyTex;
-  scene.fog = new THREE.FogExp2(FOG.color, FOG.density);            // exponential twilight haze (0 FPS cost)
+  scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);          // restores full visibility for the lit skyscrapers and beacons
 
   // far = 640 m: the roof is 110 m x 75 m, but the skyline ring reaches 360 m from the centre (+ tower size, + the player standing near the roof edge)
   // (CAM.fov is read here, so the FOV the lobby slider saved before createScene() is already in effect)
@@ -1651,7 +1651,7 @@ export function createScene() {
 
     // ---- ATMOSPHERE: rich volumetric rooftop mist clouds (1 InstancedMesh, 64 soft camera-facing clouds across the platform & decks) ----
   const HAZE_N = 64;
-  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0xffffff, transparent: true, opacity: 0.24, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: true });
+  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0xffffff, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false });
   const hazeMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), hazeMat, HAZE_N);
   hazeMesh.frustumCulled = false; hazeMesh.castShadow = false; hazeMesh.receiveShadow = false; hazeMesh.renderOrder = 2;
   const hazeData = [];
