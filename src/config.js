@@ -135,7 +135,7 @@ export const DASH = {
   duration: 0.2,       // s the direction is locked
   cooldown: 1.4,       // s between dashes (x the body's dashCdMult)
   airGrav: 250,        // units / s^2 while dashing (floaty, so a dash carries across gaps)
-  dodgeIframes: 0.16,  // s of Phase-Dodge invulnerability from the moment F triggers a dash (state.dodgeT): a server 'hit' that arrives in this window is ignored locally
+  dodgeIframes: 0.22,  // s of Phase-Dodge invulnerability from the moment F triggers a dash (state.dodgeT): a server 'hit' that arrives in this window is ignored locally
 };
 
 // ---- grapple / sticky hand (hold E or right mouse): hooks level geometry or another player, pulls you toward the anchor
@@ -235,8 +235,8 @@ export const MELEE = {
 // ---- parry / block (Slice M2, Right-Click). Holding the guard for `duration` s: the first `perfectWindow` s is a PERFECT parry (a slash into it does nothing to the
 // defender and staggers + shoves the attacker), the rest is a regular block (damage x blockDmgMult, knockback x blockKnockMult). The SERVER judges it (server.js imports this block).
 export const PARRY = {
-  duration: 0.55,      // s total guard window
-  perfectWindow: 0.22, // s at the start of the guard that count as a perfect parry
+  duration: 0.60,      // s total guard window
+  perfectWindow: 0.28, // s at the start of the guard that count as a perfect parry
   cooldown: 1.15,      // s from the press until the next parry can start
   blockDmgMult: 0.3,   // regular block: 70 % damage reduction
   blockKnockMult: 0.5, // regular block: half the knockback

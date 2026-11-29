@@ -897,12 +897,15 @@ async function boot() {
     if (snap.grapple && !down) snap.aim = aimFromCamera();
     if (snap.attack && !down) snap.melee = meleeAim();
     const wasOnGround = pv.player.grounded;
+    let instantNet = false;
     stepPlayer(me, snap, pv);
     for (const e of me.sfx) {
       if (e === 'slash') playSwing(me.attackType, 1, cos.blade);                 // slash / uppercut / dive each have their own sound (the blade sets the slash pitch)
       else audio.play(e);
+      if (e === 'dash' || e === 'parry') instantNet = true;                    // send defensive i-frame / parry rising edge immediately (zero 33 ms tick wait)
       if (e === 'dash' && localPuppet) localPuppet.flash(0.35);                // a pulse on the pod marks the i-frames
     }
+    if (instantNet) sendState();
     if (me.slashEvt) {                                      // the swing started: ask the server to judge it (it owns cooldown, cone, reach, damage)
       const e = me.slashEvt; me.slashEvt = null;
       if (socket.connected) socket.emit('slash', { dir: { x: r3(e.dirX), z: r3(e.dirZ) }, speed: Math.round(e.speed), type: e.type });

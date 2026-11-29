@@ -222,8 +222,8 @@ function strike(p, q, damage, knockVec, type, now) {
 const BOT_ID = 'bot_1';
 const BOT_COSMETICS = { body: 'monolith', blade: 'cleaver', trail: 'wings', color: 0x475569, glow: 0xffaa00 };
 const DECK_Y = 5.0, DECK_HX = 12.5, DECK_HZ = 6.8;                // Central Duel Deck: feet height + half extents (metres)
-const BOT_SPEED = 6.5, BOT_STOP = 3.2, BOT_ATTACK_RANGE = 4.2;     // m / s toward the player, stop distance, slash range
-const BOT_SLASH_MS = 2400, BOT_WINDUP_MS = 280, BOT_GUARD_MS = 550, BOT_RESPAWN_MS = 2500;
+const BOT_SPEED = 6.2, BOT_STOP = 3.0, BOT_ATTACK_RANGE = 3.6;     // m / s toward the player, stop distance, slash range
+const BOT_SLASH_MS = 2500, BOT_WINDUP_MS = 440, BOT_GUARD_MS = 600, BOT_RESPAWN_MS = 2500;
 const BOT_VOID_Y = -10, BOT_FLOOR_Y = -60, BOT_GRAVITY = 27.5;     // below BOT_VOID_Y = ring-out; the body is frozen at BOT_FLOOR_Y while it waits for its respawn
 let botManual = null;                                             // null = automatic, true = toggled on, false = toggled off
 
