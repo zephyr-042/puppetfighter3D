@@ -33,7 +33,7 @@ const MAX_PLAYERS = Number(process.env.MAX_PLAYERS) || 6;         // the scene's
 const RESPAWN_DELAY_MS = 1200;                                    // ragdoll tumble time before a respawn is granted (fall into the void / R)
 const KO_RESPAWN_MS = MELEE.koRespawnDelay;                       // a KO'd pod tumbles a little longer before its clean spawn
 const SLASH_SLACK_MS = 80;                                        // network jitter allowance on the slash cooldown
-const WINDUP_MS = 220;                                            // visible pullback windup of every slash / uppercut (= SLASH.p0 * MELEE.attackTime in scene.js): the hit is judged this long after the request
+const WINDUP_MS = Math.round(0.52 * MELEE.attackTime * 1000);       // matches SLASH.p0 (0.52) * MELEE.attackTime in scene.js
 const SPEED_SLACK = 1.25, SPEED_SLACK_ADD = 60;                   // a claimed slash speed may exceed the speed the server last saw by 25 % + 60 units / s (state packets are 30 Hz)
 const VERT_M = MELEE.vertical * SCALE;
 const FLAG_SLACK_MS = 120;                                        // jitter allowance on the client-reported parry / dodge windows (state packets are 30 Hz)
@@ -122,28 +122,31 @@ const hSpeedUnits = (p) => Math.hypot(p.vx, p.vz) / SCALE;       // the player's
 // Pure judge: attacker `p` swings along data.dir with data.speed. Returns the list of hits (targets inside the cleave) with damage + knockback applied to
 // NOBODY yet: the caller applies them. `others` = candidate targets. Positions are the feet positions in metres from the last 'state' packets.
 // The attacker's blade scales reach / damage / knockback; each target's own body radius is its hit radius.
-function resolveSlash(p, data, others, type = 'slash') {
-  const bl = p.bladeStats;
-  // aim: horizontal unit vector. Falls back to the facing the client last reported if the vector is missing / degenerate.
-  let dx = Math.sin(p.yaw), dz = Math.cos(p.yaw);
 
-  // incoming speed: claimed by the client, but never more than what the server has seen it do (+ slack), and never above the soft flow ceiling
+function resolveSlash(p, data, others, type = 'slash', opts = {}) {
+  const bl = p.bladeStats;
+  const dr = data && typeof data.dir === 'object' && data.dir ? data.dir : {};
+  let dx = num(dr.x, 0, 10), dz = num(dr.z, 0, 10);
+  const dl = Math.hypot(dx, dz);
+  if (dl < 1e-3) { dx = Math.sin(p.yaw); dz = Math.cos(p.yaw); } else { dx /= dl; dz /= dl; }
+
   const claimed = num(data && data.speed, 0, 5000);
   const speed = Math.max(0, Math.min(claimed, hSpeedUnits(p) * SPEED_SLACK + SPEED_SLACK_ADD, MELEE.dmgSpeedMax));
   const t = clamp01((speed - MELEE.dmgSpeedMin) / (MELEE.dmgSpeedMax - MELEE.dmgSpeedMin));
   const damage = Math.round(lerp(MELEE.baseDmg, MELEE.maxDmg, t) * bl.dmgMult);
-  const knock = lerp(MELEE.baseKnock, MELEE.maxKnock, t) * SCALE * bl.knockMult;   // m / s, horizontal
-  const knockVec = { x: r3(dx * knock), y: r3(type === 'uppercut' ? MELEE.uppercutUp * SCALE : knock * MELEE.knockUp), z: r3(dz * knock) };   // uppercut: fixed 13 m / s launch
+  const knock = lerp(MELEE.baseKnock, MELEE.maxKnock, t) * SCALE * bl.knockMult;
+  const knockVec = { x: r3(dx * knock), y: r3(type === 'uppercut' ? MELEE.uppercutUp * SCALE : knock * MELEE.knockUp), z: r3(dz * knock) };
   const reachM = MELEE.reach * bl.reachMult * SCALE;
 
   const aCy = p.y + p.height / 2;
   const hits = [];
   for (const q of others) {
-    if (q.id === p.id || !q.joined || q.dead || q.ragdoll || q.respawnPending) continue;   // KO'd / tumbling / falling pods cannot be hit again
+    if (q.id === p.id || !q.joined || q.dead || q.ragdoll || q.respawnPending) continue;
     const tx = q.x - p.x, tz = q.z - p.z, dist = Math.hypot(tx, tz);
-    if (dist > reachM + q.radiusM) continue;                                   // reach (measured to the capsule axis, + the target body's radius)
-    if (dist > q.radiusM + 0.1 && (tx * dx + tz * dz) / dist < MELEE.coneCos) continue;   // cleave cone (a pod inside the body is always in the cone)
-    if (Math.abs((q.y + q.height / 2) - aCy) >= VERT_M) continue;             // vertical overlap < 2.2 m
+    const reach = reachM + q.radiusM + (opts.reachSlack || 0);
+    if (dist > reach) continue;
+    if (dist > q.radiusM + 0.1 && (tx * dx + tz * dz) / dist < (opts.coneCos ?? MELEE.coneCos)) continue;
+    if (Math.abs((q.y + q.height / 2) - aCy) >= VERT_M) continue;
     hits.push({ target: q, damage, knockVec });
   }
   return { dx, dz, speed, hits };
@@ -457,7 +460,7 @@ io.on('connection', (socket) => {
       if (players.get(id) !== p || !p.joined || p.dead || p.ragdoll || p.respawnPending) return;
       const t2 = Date.now();
       if (t2 < p.stunUntil) return;                                                 // perfect-parried / staggered during the windup
-      const res = resolveSlash(p, data, joinedPlayers(), type);
+      const res = resolveSlash(p, data, joinedPlayers(), type, { reachSlack: 1.0, coneCos: 0.35 });
       for (const h of res.hits) strike(p, h.target, h.damage, h.knockVec, type, t2);
     }, WINDUP_MS);
   });
