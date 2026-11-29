@@ -44,7 +44,7 @@ export function createPlayerState(cosmetics) {
            dropHeight: 0,      // metres fallen during the last dive, set on touchdown together with slamLanded (the server derives the same number itself)
            slamLanded: false,  // set on the tick the dive touches down; main.js emits 'slam' to the server and clears it
            attackT: 0, attackCd: 0, attackYaw: 0,                  // melee: s left of the blade swing (MELEE.attackTime), cooldown (MELEE.cooldown x blade.cdMult), yaw the pod faces during the swing
-           lungeT: 0, lungeX: 0, lungeZ: 1, lungeV: 0, lungePre: 0, // magnetic lunge: s left, direction, lunge speed (m / s), the momentum to hand back afterwards (m / s)
+           lungeT: 0, lungeDelay: 0, lungeX: 0, lungeZ: 1, lungeV: 0, lungePre: 0, // magnetic lunge: s left, windup delay, direction, lunge speed (m / s), momentum handed back afterwards (m / s)
            stunT: 0,           // s left of hit-stun (set by applyKnockback): input ignored, knockback plays out
            slashEvt: null,     // { dirX, dirZ, speed } set on the tick a slash starts; main.js sends it to the server and clears it (speed = pre-lunge horizontal speed, old units / s)
            sfx: [] };          // sound events of THIS tick ('jump' | 'airjump' | 'kick' | 'attach' | 'dash' | 'grapple' | 'slash' | 'parry'); cleared at the start of stepPlayer, read by main.js
@@ -74,7 +74,7 @@ export function applyKnockback(s, kx, ky, kz, stun = MELEE.hitStun) {
   s.vx += kx; s.vz += kz;
   s.vy = Math.max(s.vy, 0) + ky;
   s.stunT = Math.max(s.stunT, stun);
-  s.lungeT = 0; s.dashT = 0; s.sliding = false; s.crouching = false; s.wallRunning = false; s.mantleT = 0; s.bhopTimer = 0; s.diving = false;
+  s.lungeT = 0; s.lungeDelay = 0; s.dashT = 0; s.sliding = false; s.crouching = false; s.wallRunning = false; s.mantleT = 0; s.bhopTimer = 0; s.diving = false;
   if (s.grappleActive) endGrapple(s);
 }
 
@@ -330,10 +330,10 @@ export function stepPlayer(s, inp, ctx) {
       const lv = Math.max(m(MELEE.lungeSpeed) * blade.lungeMult, pre);
       let dur = MELEE.lungeDuration;
       if (lockDist >= 0) dur = Math.min(dur, Math.max(0, (lockDist - m(MELEE.standOff)) / lv));   // stop standOff short of the locked target
-      if (dur > STEP * 0.5) { s.lungeT = dur; s.lungeX = dirX; s.lungeZ = dirZ; s.lungeV = lv; s.lungePre = pre; }
+      if (dur > STEP * 0.5) { s.lungeT = dur; s.lungeDelay = MELEE.attackTime * 0.52; s.lungeX = dirX; s.lungeZ = dirZ; s.lungeV = lv; s.lungePre = pre; }
     }
   }
-  if (s.wallRunning || grappling) s.lungeT = 0;               // catching a wall / a hook mid-lunge: that verb owns the velocity now
+  if (s.wallRunning || grappling) { s.lungeT = 0; s.lungeDelay = 0; }   // catching a wall / a hook mid-lunge: that verb owns the velocity now
 
   // ---- slide / crouch state. Shift on the ground: fast enough (SLIDE.entryMinSpeed), landing from the air (>= landEntrySpeed) or on a downhill = a momentum SLIDE (with the
   // Titanfall-style boost); otherwise a plain CROUCH (SLIDE.crouchSpeed, no boost). A slide that slows below SLIDE.exitSpeed on flat ground becomes a crouch.
@@ -372,7 +372,10 @@ export function stepPlayer(s, inp, ctx) {
   // ---- horizontal
   const sp = runSpeed(s);
   let lungeDone = false;
-  if (s.lungeT > 0 && !dashing) {                             // magnetic lunge: a crisp snap along the slash direction (no friction, no air-strafe)
+  if (s.lungeT > 0 && s.lungeDelay > 0 && !dashing) {         // windup pullback: hold off on the lunge burst until the blade sweeps forward
+    s.lungeDelay = Math.max(0, s.lungeDelay - STEP);
+  }
+  if (s.lungeT > 0 && s.lungeDelay <= 0 && !dashing) {        // magnetic lunge: fires on the cleave frame (no friction, no air-strafe)
     s.lungeT = Math.max(0, s.lungeT - STEP);
     s.vx = s.lungeX * s.lungeV; s.vz = s.lungeZ * s.lungeV;
     lungeDone = s.lungeT <= 0;                                // the momentum is handed back after this tick's move (below)
