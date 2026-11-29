@@ -170,7 +170,7 @@ const BLADE_STYLES = {                                                   // per-
 const ORBIT_R = Math.hypot(BLADE.pivot[0], BLADE.pivot[2]);
 const ARC_HALF = THREE.MathUtils.degToRad(70);                           // 2 x 70 = the 140 degree slash arc
 // slash timeline over attackP in 0..1 (attackP = 1 - attackT / MELEE.attackTime, attackTime 0.30 s): p0 = end of the 120 ms PULLBACK windup (the telegraph), p0 -> p1 = the cleave sweep, then recovery
-const SLASH = { p0: 0.40, p1: 0.62, trailSegs: 28, trailMax: 1.1, trailMin: 0.1, trailTail: 0.7, trailFade: 0.25 };
+const SLASH = { p0: 0.52, p1: 0.85, trailSegs: 28, trailMax: 1.1, trailMin: 0.1, trailTail: 0.7, trailFade: 0.25 };
 
 // guard stance (Slice M2): the blade hovers across the FRONT of the pod, pointing along pod-local +X; the energy barrier is a curved shield panel in front
 const GUARD = { x: -0.7, y: 1.05, z: 0.62, yaw: Math.PI / 2, arc: Math.PI * 0.85, r: 0.95, h: 1.55, blue: new THREE.Color(0x4d8dff), cyan: new THREE.Color(0x00f5d4), ease: 18, colEase: 28 };

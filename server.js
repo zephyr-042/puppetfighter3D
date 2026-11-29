@@ -33,7 +33,7 @@ const MAX_PLAYERS = Number(process.env.MAX_PLAYERS) || 6;         // the scene's
 const RESPAWN_DELAY_MS = 1200;                                    // ragdoll tumble time before a respawn is granted (fall into the void / R)
 const KO_RESPAWN_MS = MELEE.koRespawnDelay;                       // a KO'd pod tumbles a little longer before its clean spawn
 const SLASH_SLACK_MS = 80;                                        // network jitter allowance on the slash cooldown
-const WINDUP_MS = 120;                                            // visible pullback windup of every slash / uppercut (= SLASH.p0 * MELEE.attackTime in scene.js): the hit is judged this long after the request
+const WINDUP_MS = 220;                                            // visible pullback windup of every slash / uppercut (= SLASH.p0 * MELEE.attackTime in scene.js): the hit is judged this long after the request
 const SPEED_SLACK = 1.25, SPEED_SLACK_ADD = 60;                   // a claimed slash speed may exceed the speed the server last saw by 25 % + 60 units / s (state packets are 30 Hz)
 const VERT_M = MELEE.vertical * SCALE;
 const FLAG_SLACK_MS = 120;                                        // jitter allowance on the client-reported parry / dodge windows (state packets are 30 Hz)

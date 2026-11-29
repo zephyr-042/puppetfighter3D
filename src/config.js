@@ -196,7 +196,7 @@ export const MELEE = {
   reach: 135,          // old units (4.5 m): forward reach of the cleave (measured to the target's capsule axis, + the target's radius on the server)
   coneCos: 0.65,       // cosine of the half-angle of the cleave cone (~50 degrees each side): generous, the lunge does the rest
   cooldown: 0.68,      // s between slashes (client gate + server gate), x the blade's cdMult
-  attackTime: 0.30,    // s the blade swing lasts (player state `attackT`, drives the swing in scene.js): 120 ms visible PULLBACK windup (SLASH.p0 = 0.40, the telegraph glint) + 180 ms cleave sweep / recovery. The server lands the hit 120 ms after the 'slash' request, i.e. exactly when the sweep starts
+  attackTime: 0.42,    // s the blade swing lasts (player state `attackT`, drives the swing in scene.js): 120 ms visible PULLBACK windup (SLASH.p0 = 0.40, the telegraph glint) + 180 ms cleave sweep / recovery. The server lands the hit 120 ms after the 'slash' request, i.e. exactly when the sweep starts
   baseDmg: 22,         // damage of a slash at (or below) dmgSpeedMin
   maxDmg: 52,          // damage of a slash at (or above) dmgSpeedMax
   dmgSpeedMin: 360,    // units / s: horizontal speed where the damage / knockback scaling starts
