@@ -13,6 +13,7 @@
 //   trail    aura = "Edge Surge": a razor-thin plasma edge-flare along the FRONT cutting edge that ignites hilt -> tip and extends past the tip as speed climbs 300 -> 760 (the blade mesh is NEVER scaled)
 //            wings = "Thor Helmet Wings": winged temple crests at (+-0.36, 1.48, -0.05) swept up / back 28 deg; compact metal fins below 380 u/s, 3 layered plasma feathers fan out and grow 0.22 -> 0.85 m over 400 -> 760
 //            dual = "Dual-Blade Overdrive": a second plasma blade ignites out of a pommel emitter ring 0.36 m behind the grip, past a second hilt, so it never touches the first hilt / guard
+//   SWING TELEGRAPH: the first SLASH.p0 (40 % = 120 ms of the 0.30 s swing) is a visible PULLBACK: the blade cocks back / up (th = ARC_HALF + 0.32 * wind), its white-hot edge flares and a bright star-shaped GLINT flashes at the blade, then the 180 ms cleave sweeps forward
 //   color = armour tint, glow = energy colour (blade, core rings, trails)
 // Draw-call budget per puppet: pod 3-5 meshes + blade rig 3 (+1 flare, +5 dual) + wings 2 static + 6 feathers (only visible above 400 u/s). Chassis / blade geometry is merged per type and cached.
 // createPreviewRenderer(canvas, cosmetics) renders a live turntable puppet (the lobby preview) on its own canvas: it uses the SAME createPuppet, so it shows exactly these pods, blades and trails.
@@ -168,8 +169,8 @@ const BLADE_STYLES = {                                                   // per-
 };
 const ORBIT_R = Math.hypot(BLADE.pivot[0], BLADE.pivot[2]);
 const ARC_HALF = THREE.MathUtils.degToRad(70);                           // 2 x 70 = the 140 degree slash arc
-// slash timeline over attackP in 0..1 (attackP = 1 - attackT / MELEE.attackTime): wind-up, sweep, recovery
-const SLASH = { p0: 0.12, p1: 0.62, trailSegs: 28, trailMax: 1.1, trailMin: 0.1, trailTail: 0.7, trailFade: 0.25 };
+// slash timeline over attackP in 0..1 (attackP = 1 - attackT / MELEE.attackTime, attackTime 0.30 s): p0 = end of the 120 ms PULLBACK windup (the telegraph), p0 -> p1 = the cleave sweep, then recovery
+const SLASH = { p0: 0.40, p1: 0.62, trailSegs: 28, trailMax: 1.1, trailMin: 0.1, trailTail: 0.7, trailFade: 0.25 };
 
 // guard stance (Slice M2): the blade hovers across the FRONT of the pod, pointing along pod-local +X; the energy barrier is a curved shield panel in front
 const GUARD = { x: -0.7, y: 1.05, z: 0.62, yaw: Math.PI / 2, arc: Math.PI * 0.85, r: 0.95, h: 1.55, blue: new THREE.Color(0x4d8dff), cyan: new THREE.Color(0x00f5d4), ease: 18, colEase: 28 };
@@ -178,6 +179,7 @@ const UPPER = { x: -0.3 };                                                  // u
 
 // speed-charge trail tuning (units / s, the same scale as JUICE.chargeFrom / chargeTo = 300 / 760)
 const WINGS = { x: 0.36, y: 1.48, z: -0.05, sweep: THREE.MathUtils.degToRad(28), lowTo: 380, fanFrom: 400, fanTo: 760, lenMin: 0.22, lenMax: 0.85, lens: [1, 0.8, 0.62], widths: [0.115, 0.095, 0.075] };
+const FLARE_EXT = 0.3;                                                      // metres the Edge Surge flare reaches past the blade tip at full charge
 const SHEATH = { off: 0.01, offGain: 0.075, th: 0.032, thGain: 0.028, inset: 0.014, step: 0.06 };   // Edge Surge sheath (metres): outward thickness / lateral half-thickness at charge 0 and the extra at full charge
 const TAIL_Z = -0.62;                                                       // Dual Overdrive: the second blade's origin (behind the grip, past pommel + emitter ring + second hilt)
 const TITANIUM = 0x343a46;
@@ -567,6 +569,15 @@ function makeTrail(color, out) {
 //   setGuard(0 | 1 | 2)  parry guard: 0 = down, 1 = regular block (soft blue barrier), 2 = PERFECT parry window (bright cyan); the blade snaps horizontally in front of the pod
 //   flashHit(color)  0.09 s hull pulse when struck / parried (white by default, crimson for heavy hits)
 //   setAttack(p, type)  p in 0..1 = swing progress (1 - attackT / MELEE.attackTime), -1 = no swing; type 'uppercut' = the vertical, rolled low -> high sweep (Slice M3), anything else the horizontal slash;   flash(power)  hit flash;   update(dt)  called by view.update(dt)
+// telegraph GLINT: three crossed 4-point stars (one mesh, readable from any angle), additive, drawn on top
+let glintGeo = null;
+function getGlintGeo() {
+  if (!glintGeo) {
+    const a = new THREE.ShapeGeometry(poly([[0, 1], [0.1, 0.1], [1, 0], [0.1, -0.1], [0, -1], [-0.1, -0.1], [-1, 0], [-0.1, 0.1]]));
+    glintGeo = mergeGeos([a, a.clone().rotateY(Math.PI / 2), a.clone().rotateX(Math.PI / 2)]);
+  }
+  return glintGeo;
+}
 const EMPTY_GEO = new THREE.BufferGeometry();
 function createPuppet(scene, cosmetics) {
   const sg = getShared(), wg = getWings();
@@ -579,7 +590,8 @@ function createPuppet(scene, cosmetics) {
   const titanium = new THREE.MeshStandardMaterial({ color: TITANIUM, roughness: 0.4, metalness: 0.45 });   // dark-titanium blade hardware (spine, guards, hilts)
   const edgeCol = new THREE.Color(1, 1, 1), edgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const addMat = (vc) => new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: !!vc, transparent: true, opacity: vc === 'flare' ? 1 : 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false });
-  const nozMat = addMat(), featherMat = addMat(true), flareMat = addMat('flare');
+  const nozMat = addMat(), featherMat = addMat(true), flareMat = addMat('flare'), glintMat = addMat();
+  glintMat.depthTest = false;
   const trailMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide, toneMapped: false, fog: false });   // normal blending: reads in daylight
 
   const pod = new THREE.Group(), mount = new THREE.Group();
@@ -619,6 +631,9 @@ function createPuppet(scene, cosmetics) {
   const dualHW = new THREE.Mesh(sg.dualHW, titanium), dualRing = new THREE.Mesh(sg.dualRing, edgeMat);   // pommel + second hilt + collar, and the glowing emitter ring between the hilts
   dualHW.visible = dualRing.visible = false;
   bladeRig.add(dualHW); bladeRig.add(dualRing);
+  const glintMesh = new THREE.Mesh(getGlintGeo(), glintMat);              // windup telegraph glint
+  glintMesh.visible = false; glintMesh.frustumCulled = false; glintMesh.renderOrder = 7;
+  bladeRig.add(glintMesh);
   const tail = new THREE.Group();                                         // Dual Overdrive: the second blade, starting past the second hilt and pointing -Z
   tail.position.z = TAIL_Z; tail.rotation.y = Math.PI; tail.visible = false;
   const tailBlade = new THREE.Mesh(bg0.tail.blade, bladeMat), tailEdge = new THREE.Mesh(bg0.tail.edge, edgeMat), tailHW = new THREE.Mesh(bg0.tail.hw, titanium);
@@ -699,6 +714,7 @@ function createPuppet(scene, cosmetics) {
     bladeMat.color.copy(glow).multiplyScalar(0.3); bladeMat.emissive.copy(glow);
     edgeCol.copy(glow).lerp(WHITE, isDark ? 0.96 : 0.8); edgeMat.color.copy(edgeCol);
     featherMat.color.copy(glow).lerp(WHITE, isDark ? 0.75 : 0.3); nozMat.color.copy(glow).lerp(WHITE, isDark ? 0.75 : 0.45);
+    glintMat.color.copy(glow).lerp(WHITE, 0.8);
     const bp = getBody(cos.body), bg = getBlade(cos.blade);
     body.geometry = bp.geo; chest.geometry = bp.chest; visor.geometry = bp.visor;
     detailMesh.geometry = bp.detail || EMPTY_GEO; glowMesh.geometry = bp.glow || EMPTY_GEO; detailMesh.visible = glowMesh.visible = !!bp.detail;
@@ -708,6 +724,7 @@ function createPuppet(scene, cosmetics) {
     if (flare.geometry !== EMPTY_GEO) flare.geometry.dispose();
     flareData = makeSheath(bg.sheath, glow.clone().lerp(WHITE, 0.15));
     flare.geometry = flareData.geo;
+    glintMesh.position.set(0, BLADE_STYLES[cos.blade].half * 0.6, BLADE_STYLES[cos.blade].len * 0.45);   // telegraph glint rides on the blade, just above the guard
     trail.geometry.dispose();
     trail.geometry = makeTrail(glow.clone().lerp(WHITE, isDark ? 0.82 : 0.12), ORBIT_R + BLADE_STYLES[cos.blade].len);
     trailCol = trail.geometry.getAttribute('color');
@@ -797,19 +814,22 @@ function createPuppet(scene, cosmetics) {
     const bob = Math.sin(t * 2.3 + phase);
     const p = attackP;
     let upOn = 0, upPhi = 0, rollB = 0;                                       // Uppercut pose blend (0..1) / elevation angle / blade roll
-    let th = ARC_HALF, yawB = BLADE.idleYaw + 0.04 * bob, pitchB = BLADE.idlePitch + 0.05 * bob, py = BLADE.pivot[1] + 0.035 * bob, stretch = 1, u = -1, fade = 0;
+    let th = ARC_HALF, yawB = BLADE.idleYaw + 0.04 * bob, pitchB = BLADE.idlePitch + 0.05 * bob, py = BLADE.pivot[1] + 0.035 * bob, stretch = 1, u = -1, fade = 0, glintK = 0;
     if (p >= 0 && p < 1) {
       const wind = sstep(0, SLASH.p0, p), rec = sstep(SLASH.p1, 1, p), on = wind * (1 - rec);
       const x = Math.max(0, Math.min(1, (p - SLASH.p0) / (SLASH.p1 - SLASH.p0)));
       u = p < SLASH.p0 ? 0 : p > SLASH.p1 ? 1 : 1 - Math.pow(1 - x, 3);   // sweep: fast start, settles at the end
-      th = p <= SLASH.p1 ? ARC_HALF - 2 * ARC_HALF * u : -ARC_HALF + 2 * ARC_HALF * rec;    // sweep right -> left, then glide back round the FRONT (never through the pod)
+      // windup (p < p0 = the first 120 ms): COCK the blade back / up (th = ARC_HALF + 0.32 * wind); the cock eases out as the sweep starts, so there is no jump at the hit frame
+      const cock = p < SLASH.p0 ? wind : p <= SLASH.p1 ? 1 - u : 0;
+      glintK = p < SLASH.p0 ? wind : clamp01(1 - (p - SLASH.p0) / 0.1);   // telegraph flash: builds through the pullback, peaks as the cleave starts, gone ~30 ms later
+      th = (p <= SLASH.p1 ? ARC_HALF - 2 * ARC_HALF * u : -ARC_HALF + 2 * ARC_HALF * rec) + 0.32 * cock;    // sweep right -> left, then glide back round the FRONT (never through the pod)
       yawB = yawB + (-th - yawB) * on;                                    // blade points radially outward while slashing
-      pitchB = pitchB * (1 - on);
-      py = BLADE.pivot[1] + (py - BLADE.pivot[1]) * (1 - on);
+      pitchB = pitchB * (1 - on) - 0.25 * cock;
+      py = BLADE.pivot[1] + (py - BLADE.pivot[1]) * (1 - on) + 0.1 * cock;
       stretch = 1 + (0.18 + 0.12 * fast) * on;                            // a charged blade stretches a little more
       fade = 1 - sstep(SLASH.p1, SLASH.p1 + SLASH.trailFade, p);
       if (attackType === 'uppercut') {                                    // vertical slash: stay on the idle pose here, the rolled low -> high sweep is blended in below
-        upOn = on; upPhi = p <= SLASH.p1 ? -ARC_HALF + 2 * ARC_HALF * u : ARC_HALF;
+        upOn = on; upPhi = (p <= SLASH.p1 ? -ARC_HALF + 2 * ARC_HALF * u : ARC_HALF) - 0.32 * cock;
         th = ARC_HALF; yawB = BLADE.idleYaw + 0.04 * bob; pitchB = BLADE.idlePitch + 0.05 * bob; py = BLADE.pivot[1] + 0.035 * bob; stretch = 1 + (0.18 + 0.12 * fast) * on;
       }
     }
@@ -831,6 +851,13 @@ function createPuppet(scene, cosmetics) {
     bladeRig.position.set(bx, py * k, bz);
     bladeRig.rotation.set(pitchB, yawB, rollB, 'YXZ');
     bladeRig.scale.set(1, k, stretch);
+    // telegraph: the white-hot edge flares (brighter than its speed-charge level) and the glint star flashes on the blade
+    if (glintK > 0.01) {
+      const fk = 0.85 + 0.15 * Math.sin(t * 90), eg = eb + 2.5 * glintK;
+      edgeMat.color.setRGB(edgeCol.r * eg, edgeCol.g * eg, edgeCol.b * eg);
+      bladeMat.emissiveIntensity += 3 * glintK;
+      glintMesh.visible = true; glintMat.opacity = Math.min(1, glintK * 1.1) * fk; glintMesh.scale.setScalar((0.16 + 0.42 * glintK) * fk); glintMesh.rotation.z = t * 5;
+    } else glintMesh.visible = false;
 
     // guard barrier: fades in with the guard, bright cyan during the perfect window, a soft pulsing blue after it
     if (guardA > 0.02) {
@@ -842,7 +869,7 @@ function createPuppet(scene, cosmetics) {
     } else guardMesh.visible = false;
 
     // crescent trail: drawn behind the blade (u = how far the blade has swept), fading with distance and after the sweep ends
-    if (u >= 0 && fade > 0.001) {
+    if (u >= 0 && p >= SLASH.p0 && fade > 0.001) {                 // (no crescent during the pullback)
       trail.visible = true; trail.position.y = BLADE.pivot[1] * k;
       const upper = attackType === 'uppercut';                            // the crescent stands up in the YZ plane for an uppercut (sweeps low -> high)
       trail.rotation.z = upper ? Math.PI / 2 : 0; trail.position.x = upper ? UPPER.x : 0;

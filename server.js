@@ -5,6 +5,9 @@
 // MELEE (Step 1: Kinetic Slash) is the one thing the server JUDGES: a client only REQUESTS a 'slash' ({ dir, speed }); resolveSlash() below checks the cooldown, the
 // cleave cone, the reach and the vertical overlap against the positions it holds, scales damage / knockback with the (sanity-clamped) incoming speed, keeps hp /
 // ko / dead / lastHitBy per player, and tells everybody with 'hit' + 'killFeed'. Movement itself stays client-authoritative. The numbers come from src/config.js MELEE.
+// SWING TELEGRAPH: a slash is a 120 ms visible PULLBACK (WINDUP_MS, the blade cocks back + glints, see scene.js SLASH.p0) followed by the cleave sweep. On a human 'slash' the 'slashFx' goes out IMMEDIATELY (opponents
+// see the windup) and resolveSlash + strike run WINDUP_MS later, from the attacker's LIVE position at the moment the blade sweeps forward. The Sparring Bot does the same: it emits 'slashFx' WINDUP_MS before
+// b.pendingSlashAt (b.windupSent) and judges the hit exactly at b.pendingSlashAt, so its glint and sweep line up with the frame the damage lands (no post-swing phantom delay).
 // Slice M3: 'slash' carries a `type` ('slash' | 'uppercut' | 'slam'); an uppercut launches the victim (MELEE.uppercutUp), a 'slam' announces an Air Dive and the touchdown 'slam' {x,y,z} is judged here
 // (radius / vertical gap / damage / knockback from MELEE, dodge + parry respected through strike()), answered with 'slamFx' + 'hit'.
 // LOADOUTS: on 'join' the client sends { name, cosmetics: { body, blade, trail, color, glow } }. The server sanitizes it (src/config.js sanitizeCosmetics), keeps it on the player, broadcasts
@@ -30,6 +33,7 @@ const MAX_PLAYERS = Number(process.env.MAX_PLAYERS) || 6;         // the scene's
 const RESPAWN_DELAY_MS = 1200;                                    // ragdoll tumble time before a respawn is granted (fall into the void / R)
 const KO_RESPAWN_MS = MELEE.koRespawnDelay;                       // a KO'd pod tumbles a little longer before its clean spawn
 const SLASH_SLACK_MS = 80;                                        // network jitter allowance on the slash cooldown
+const WINDUP_MS = 120;                                            // visible pullback windup of every slash / uppercut (= SLASH.p0 * MELEE.attackTime in scene.js): the hit is judged this long after the request
 const SPEED_SLACK = 1.25, SPEED_SLACK_ADD = 60;                   // a claimed slash speed may exceed the speed the server last saw by 25 % + 60 units / s (state packets are 30 Hz)
 const VERT_M = MELEE.vertical * SCALE;
 const FLAG_SLACK_MS = 120;                                        // jitter allowance on the client-reported parry / dodge windows (state packets are 30 Hz)
@@ -188,7 +192,7 @@ function strike(p, q, damage, knockVec, type, now) {
     const k = PARRY.attackerKnock * p.bodyStats.knockResist;
     const attackerKnock = { x: r3(tx / tl * k), y: r3(k * MELEE.knockUp), z: r3(tz / tl * k) };
     p.stunUntil = now + PARRY.attackerStun * 1000;
-    if (p.isBot) { p.vx += attackerKnock.x; p.vy = Math.max(p.vy, 0) + attackerKnock.y; p.vz += attackerKnock.z; p.pendingSlashAt = 0; }   // the bot has no client: shove it here
+    if (p.isBot) { p.vx += attackerKnock.x; p.vy = Math.max(p.vy, 0) + attackerKnock.y; p.vz += attackerKnock.z; p.pendingSlashAt = 0; p.windupSent = false; }   // the bot has no client: shove it here
     io.to('game').emit('parried', { defenderId: q.id, attackerId: p.id, perfect: true, point, attackerKnock, attackerStun: PARRY.attackerStun });
     return false;
   }
@@ -216,14 +220,15 @@ function strike(p, q, damage, knockVec, type, now) {
 // ---- SPARRING BOT ------------------------------------------------------------------------------------------------------------------
 // A virtual player ('bot_1' / 'SPARRING BOT') that lives in the `players` map, so it is broadcast in 'playerJoined' / 'playerLeft' / every 30 Hz 'snapshot' and the clients render, damage,
 // ragdoll and KO it exactly like a human. There is no client behind it, so the server simulates its (very small) body: it stands on the Central Duel Deck, faces + strafes toward the nearest
-// human, raises a 0.55 s guard now and then, and swings a REAL slash (telegraphed by 'slashFx', judged 0.28 s later through resolveSlash() + strike(), so dodge / perfect-parry flags apply) every ~2.4 s.
+// human, raises a 0.55 s guard now and then, and swings a REAL slash every ~2.4 s: after a 240 ms pre-telegraph pause it emits 'slashFx' (the 120 ms pullback + glint windup), and WINDUP_MS later the hit is judged through
+// resolveSlash() + strike() (so dodge / perfect-parry flags apply), at the same instant the blade sweeps forward: ~360 ms of reaction time in total, no delay after the swing.
 // Hits give it server-side knockback (strike -> botKnock): it flies, tumbles (ragdoll flag) and can be knocked off the deck; below BOT_VOID_Y a fall credits the last attacker like any ring-out.
 // Lifecycle: exactly 1 human -> the bot appears; a 2nd human -> it leaves, unless it was toggled on ('toggleBot'); toggling it off keeps it away until everybody has left.
 const BOT_ID = 'bot_1';
 const BOT_COSMETICS = { body: 'monolith', blade: 'cleaver', trail: 'wings', color: 0x475569, glow: 0xffaa00 };
 const DECK_Y = 5.0, DECK_HX = 12.5, DECK_HZ = 6.8;                // Central Duel Deck: feet height + half extents (metres)
 const BOT_SPEED = 6.2, BOT_STOP = 3.0, BOT_ATTACK_RANGE = 3.6;     // m / s toward the player, stop distance, slash range
-const BOT_SLASH_MS = 2500, BOT_WINDUP_MS = 440, BOT_GUARD_MS = 600, BOT_RESPAWN_MS = 2500;
+const BOT_SLASH_MS = 2500, BOT_PRETELEGRAPH_MS = 240, BOT_GUARD_MS = 600, BOT_RESPAWN_MS = 2500;   // pre-telegraph pause (240) + windup (WINDUP_MS) = the 360 ms the hit lands after the bot decides to swing
 const BOT_VOID_Y = -10, BOT_FLOOR_Y = -60, BOT_GRAVITY = 27.5;     // below BOT_VOID_Y = ring-out; the body is frozen at BOT_FLOOR_Y while it waits for its respawn
 let botManual = null;                                             // null = automatic, true = toggled on, false = toggled off
 
@@ -233,7 +238,7 @@ const wrapAngle = (a) => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Ma
 function resetBot(b, now = Date.now()) {                          // (re)place the bot on the deck with full hp
   b.x = 0; b.y = DECK_Y; b.z = 0; b.vx = b.vy = b.vz = 0;
   b.ragdoll = false; b.dead = false; b.respawnPending = false; b.hp = b.maxHp;
-  b.lastHitBy = null; b.lastHitAt = 0; b.lastDamageAt = 0; b.tumbleUntil = 0; b.stunUntil = 0; b.pendingSlashAt = 0;
+  b.lastHitBy = null; b.lastHitAt = 0; b.lastDamageAt = 0; b.tumbleUntil = 0; b.stunUntil = 0; b.pendingSlashAt = 0; b.windupSent = false;
   b.parrying = b.perfectParry = false; b.nextSlashAt = now + BOT_SLASH_MS; b.nextGuardAt = now + 3000; b.nextHopAt = now + 800; b.strafeFlipAt = now + 1200;
 }
 function spawnBot() {
@@ -247,7 +252,7 @@ function spawnBot() {
     slidingAt: 0, divingAt: 0, divingY: 0,
     parrying: false, perfectParry: false, dodging: false, parryStart: 0, dodgeStart: 0, stunUntil: 0,
     cosmetics: null, bodyStats: null, bladeStats: null, radiusM: 0.35,
-    tumbleUntil: 0, pendingSlashAt: 0, nextSlashAt: 0, nextGuardAt: 0, nextHopAt: 0, strafeDir: 1, strafeFlipAt: 0,
+    tumbleUntil: 0, pendingSlashAt: 0, windupSent: false, nextSlashAt: 0, nextGuardAt: 0, nextHopAt: 0, strafeDir: 1, strafeFlipAt: 0,
   };
   applyLoadout(b, sanitizeCosmetics(BOT_COSMETICS));
   resetBot(b);
@@ -269,13 +274,13 @@ function syncBot() {
   if (h === 1 && !present) spawnBot(); else if (h !== 1 && present) despawnBot();
 }
 function scheduleBotRespawn(b, delay = BOT_RESPAWN_MS) {          // after any KO or void fall
-  b.respawnPending = true; b.ragdoll = true; b.pendingSlashAt = 0;
+  b.respawnPending = true; b.ragdoll = true; b.pendingSlashAt = 0; b.windupSent = false;
   setTimeout(() => { if (players.get(BOT_ID) === b) resetBot(b); }, delay);
 }
 // strike() hands the bot its (already resisted / blocked) knockback: there is no client to apply it, so the server does. A heavy hit or a KO sends it tumbling (ragdoll flag).
 function botKnock(b, kv, kill, now) {
   b.vx += kv.x; b.vy = Math.max(b.vy, 0) + kv.y; b.vz += kv.z;
-  b.stunUntil = now + MELEE.hitStun * 1000; b.pendingSlashAt = 0;
+  b.stunUntil = now + MELEE.hitStun * 1000; b.pendingSlashAt = 0; b.windupSent = false;
   if (kill || Math.hypot(kv.x, kv.z) >= MELEE.tumbleKnock * SCALE) { b.tumbleUntil = now + MELEE.tumbleTime * 1000; b.ragdoll = true; }
 }
 function botTarget(b) {                                           // nearest human that is up and fighting (falls back to any human)
@@ -303,7 +308,8 @@ function botTick(now, dt) {
 
   if (controllable && tg) {
     const dx = tg.x - b.x, dz = tg.z - b.z, dist = Math.hypot(dx, dz) || 1e-6, ux = dx / dist, uz = dz / dist;
-    b.yaw = wrapAngle(b.yaw + wrapAngle(Math.atan2(ux, uz) - b.yaw) * Math.min(1, dt * 10));            // face the player
+    // while a swing is pending the bot keeps its aim (it does not keep turning during the sweep), otherwise it faces the player
+    if (!b.windupSent) b.yaw = wrapAngle(b.yaw + wrapAngle(Math.atan2(ux, uz) - b.yaw) * Math.min(1, dt * 10));
     let mx, mz;
     if (dist > BOT_STOP) { mx = ux; mz = uz; }                                                           // close in at BOT_SPEED
     else {                                                                                               // circle-strafe, backing off if crowded
@@ -314,23 +320,28 @@ function botTick(now, dt) {
     const k = Math.min(1, dt * 8);
     b.vx += (mx * BOT_SPEED - b.vx) * k; b.vz += (mz * BOT_SPEED - b.vz) * k;
     if (grounded && dist > BOT_STOP && now >= b.nextHopAt) { b.vy = 4.2; b.nextHopAt = now + 900 + Math.random() * 600; }   // little hops while closing in
-        // guard: a 0.55 s parry now and then (perfect during the first PARRY.perfectWindow s)
-        if (!b.parrying && !b.pendingSlashAt && now >= b.nextGuardAt && dist < 6) { b.parrying = true; b.perfectParry = true; b.parryStart = now; b.nextGuardAt = now + 3500 + Math.random() * 3500; }
-        // wind-up telegraph: raise blade stance 360 ms before striking, then emit slashFx + judge hit at the EXACT same instant
-        if (!b.pendingSlashAt && !b.parrying && now >= b.nextSlashAt && dist <= BOT_ATTACK_RANGE) {
-          b.pendingSlashAt = now + 360; b.lastSlash = now; b.nextSlashAt = now + BOT_SLASH_MS + (Math.random() * 2 - 1) * 300;
-        }
-      } else if (controllable) { b.vx *= 0.8; b.vz *= 0.8; }
-      else if (grounded) { b.vx *= 0.86; b.vz *= 0.86; }                                                     // knocked / stunned on the deck: slide to a stop
-    
-      if (b.pendingSlashAt && now >= b.pendingSlashAt) {                                                     // slashFx + hit happen simultaneously (zero post-swing delay)
-        b.pendingSlashAt = 0;
-        if (!downed && !tumbling && now >= b.stunUntil) {
-          const res = resolveSlash(b, { dir: { x: Math.sin(b.yaw), z: Math.cos(b.yaw) }, speed: 330 }, humanPlayers(), 'slash');
-          io.to('game').emit('slashFx', { id: b.id, yaw: r3(res.dx ? Math.atan2(res.dx, res.dz) : b.yaw), type: 'slash' });
-          for (const h of res.hits) strike(b, h.target, h.damage, h.knockVec, 'slash', now);
-        }
-      }    
+    // guard: a 0.55 s parry now and then (perfect during the first PARRY.perfectWindow s)
+    if (!b.parrying && !b.pendingSlashAt && now >= b.nextGuardAt && dist < 6) { b.parrying = true; b.perfectParry = true; b.parryStart = now; b.nextGuardAt = now + 3500 + Math.random() * 3500; }
+    // decide to swing: a brief pre-telegraph pause (BOT_PRETELEGRAPH_MS), then the windup glint (slashFx, WINDUP_MS), then the hit lands exactly at pendingSlashAt
+    if (!b.pendingSlashAt && !b.parrying && now >= b.nextSlashAt && dist <= BOT_ATTACK_RANGE) {
+      b.pendingSlashAt = now + BOT_PRETELEGRAPH_MS + WINDUP_MS; b.windupSent = false; b.lastSlash = now; b.nextSlashAt = now + BOT_SLASH_MS + (Math.random() * 2 - 1) * 300;
+    }
+  } else if (controllable) { b.vx *= 0.8; b.vz *= 0.8; }
+  else if (grounded) { b.vx *= 0.86; b.vz *= 0.86; }                                                     // knocked / stunned on the deck: slide to a stop
+
+  // windup telegraph: slashFx goes out WINDUP_MS before the hit frame (the clients play the pullback + glint, then the sweep)
+  if (b.pendingSlashAt && !b.windupSent && now >= b.pendingSlashAt - WINDUP_MS && !downed && !tumbling && now >= b.stunUntil) {
+    b.windupSent = true;
+    io.to('game').emit('slashFx', { id: b.id, yaw: r3(b.yaw), type: 'slash' });
+  }
+  // the hit frame: judged at the live position / facing, at the exact moment the blade sweeps forward (no extra slashFx here)
+  if (b.pendingSlashAt && now >= b.pendingSlashAt) {
+    b.pendingSlashAt = 0; b.windupSent = false;
+    if (!downed && !tumbling && now >= b.stunUntil) {
+      const res = resolveSlash(b, { dir: { x: Math.sin(b.yaw), z: Math.cos(b.yaw) }, speed: 330 }, humanPlayers(), 'slash');
+      for (const h of res.hits) strike(b, h.target, h.damage, h.knockVec, 'slash', now);
+    }
+  }
 
   // integrate: horizontal, then vertical with the deck as the only floor
   b.x += b.vx * dt; b.z += b.vz * dt;
@@ -424,6 +435,8 @@ io.on('connection', (socket) => {
 
   // Kinetic Slash request: { dir: { x, z }, speed } (dir = horizontal aim, speed = horizontal speed in old units / s when the swing started).
   // The server owns the outcome: cooldown (x blade cdMult), cone, reach (x blade reachMult), vertical overlap, damage, knockback, hp, KOs.
+  // TELEGRAPH: 'slashFx' is sent right away (opponents see the 120 ms pullback + glint), the hit itself is judged WINDUP_MS later from the attacker's live position,
+  // i.e. at the moment the blade sweeps forward. A swing whose attacker is KO'd / tumbling / staggered (perfect parry) / gone in the meantime never lands.
   socket.on('slash', (d) => {
     if (!p.joined || p.dead || p.ragdoll || p.respawnPending || !d || typeof d !== 'object') return;   // KO'd / tumbling / falling pods cannot swing
     const now = Date.now();
@@ -437,10 +450,20 @@ io.on('connection', (socket) => {
       socket.to('game').emit('slashFx', { id, yaw: r3(Math.atan2(num(d.dir && d.dir.x, 0, 10), num(d.dir && d.dir.z, 1, 10))), type });
       return;
     }
-    const res = resolveSlash(p, d, joinedPlayers(), type);
-    // everybody else sees the swing (hit or miss): blade sweep + whoosh. `yaw` = the slash direction.
-    socket.to('game').emit('slashFx', { id, yaw: r3(Math.atan2(res.dx, res.dz)), type });
-    for (const h of res.hits) strike(p, h.target, h.damage, h.knockVec, type, now);
+    // aim (same fallback as resolveSlash): the horizontal direction the swing was requested along
+    const dr = d.dir && typeof d.dir === 'object' ? d.dir : {};
+    let ax = num(dr.x, 0, 10), az = num(dr.z, 0, 10);
+    if (Math.hypot(ax, az) < 1e-3) { ax = Math.sin(p.yaw); az = Math.cos(p.yaw); }
+    // everybody else sees the swing (hit or miss) NOW: pullback + glint, then the sweep. `yaw` = the slash direction.
+    socket.to('game').emit('slashFx', { id, yaw: r3(Math.atan2(ax, az)), type });
+    const data = { dir: { x: ax, z: az }, speed: d.speed };
+    setTimeout(() => {                                                              // the blade sweeps forward: judge the hit from the LIVE position
+      if (players.get(id) !== p || !p.joined || p.dead || p.ragdoll || p.respawnPending) return;
+      const t2 = Date.now();
+      if (t2 < p.stunUntil) return;                                                 // perfect-parried / staggered during the windup
+      const res = resolveSlash(p, data, joinedPlayers(), type);
+      for (const h of res.hits) strike(p, h.target, h.damage, h.knockVec, type, t2);
+    }, WINDUP_MS);
   });
 
   // Air Dive touchdown { x, y, z } (feet): the shockwave. Only valid within 5 s of a 'slash' of type 'slam'. Everybody within MELEE.diveRadius (ground plane) and
