@@ -153,7 +153,7 @@ export function buildRampGeometry(r) {
 //               └ mount (origin = FEET: y = -height / 2)  ├ body, chest ring, visor, slits, detail armour + glow (squashed with the body)   ├ bladeRig (hilt / guard hardware + blade + edge + edge flare + dual tail)
 //                                                          ├ thruster flares   ├ helmet-wing crests + feathers   └ trail crescent
 // Pod-local axes: +Z = the way the pod faces, -X = its right side. The Vanguard Pod and the Monolith are rotation-symmetric; the Aero Spindle has a nose (+Z) and fins; the blade shows the facing.
-const ARMOR_DARKEN = 0.06, INNER_EMISSIVE = 0.55, CORE_EMISSIVE = 0.65, BLADE_EMISSIVE = 2.2, FLASH_TIME = 0.18, HIT_PULSE_TIME = 0.09;
+const ARMOR_DARKEN = 0.06, INNER_EMISSIVE = 1.15, CORE_EMISSIVE = 1.35, BLADE_EMISSIVE = 2.2, FLASH_TIME = 0.18, HIT_PULSE_TIME = 0.09;
 const DARK_STEEL = new THREE.Color(0x10141b), WHITE = new THREE.Color(0xffffff), Y_AXIS = new THREE.Vector3(0, 1, 0);
 
 // Floating energy blade (metres, mount / feet space). The hilt hovers at `pivot` = off the RIGHT side (x -0.55), shoulder height (y 1.05), slightly forward (z 0.2).
