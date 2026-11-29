@@ -21,6 +21,7 @@
 // 'parried' (+ the usual 'hit' for a regular block). A perfect parry: clang, hit-stop + shake, the defender's dash / grapple cooldowns reset, the attacker is shoved back + staggered.
 // Slice M3 (contextual sword moves): Left-Click while sliding = Slide Uppercut (launches the victim 13 m/s up), while falling (vy < -4) = Air Dive Slam: stepPlayer dives at 22 m/s, sets
 // `slamLanded` on touchdown, we send 'slam' {x,y,z}; the server judges the 3 m shockwave and answers 'slamFx' (ring + shake + bass thump here) + 'hit'.
+// SPARRING BOT: the server runs a dummy 'SPARRING BOT' player (auto-spawned when you are alone); it arrives as an ordinary remote player. [B] (pointer-locked) asks the server to toggle it.
 // Audio: createAudio() below is a zero-asset, cinematic Web Audio synth (resonant filtered noise, saturated sub thumps, FM metal rings; a soft-clip WaveShaper bus and jittered pitch keep it grounded and never repetitive), unlocked by the first click / keypress, [M] mutes. Every move has its own sound:
 // slash (blade-pitched: Cleaver deeper, Fang higher), slide uppercut (rising harmonic sweep), air dive (descending whistle, then sub-bass + concrete crackle on touchdown), lethal hit (sub-drop + metal ring).
 // CLASH FX (zero-FPS-cost): sparks + shock-ring waves come from scene.js pools; the screen-space layer (#fxOverlay: speed lines, edge flashes, floating 3D-projected damage numbers, combo badge)
@@ -229,7 +230,7 @@ async function boot() {
   let hitStopT = 0, shakeAmp = 0, dodgeFlashT = 0, xhairFlashing = false, flashDur = JUICE.dodgeFlash, flashCol = '#bff6ff', flashGlow = '#00e5ff', flashGlow2 = '#7fe9ff';   // Slice M1: hit-stop freeze (s), camera shake impulse (m), crosshair dodge flash (s)
   const toast = (msg, t = 1.6) => { el.toast.textContent = msg; toastT = t; };
   const hint = document.createElement('div');               // controls hint (bottom left); index.html is not touched
-  hint.textContent = 'LMB Slash (sliding: Uppercut | falling: Slam) | RMB Parry | E Grapple | Q/F Dodge';
+  hint.textContent = 'LMB Slash (sliding: Uppercut | falling: Slam) | RMB Parry | E Grapple | Q/F Dodge | B Bot';
   hint.style.cssText = 'position:fixed;left:14px;bottom:12px;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:.06em;color:rgba(255,255,255,.72);text-shadow:0 1px 3px #000;pointer-events:none;z-index:5;white-space:nowrap';
   document.body.appendChild(hint);
 
@@ -863,6 +864,7 @@ async function boot() {
   window.addEventListener('keydown', (e) => {
     if (typingTarget(e)) return;
     if (e.code === 'Tab') { e.preventDefault(); if (joined) showBoard = true; }
+    if (e.code === 'KeyB' && !e.repeat && joined && document.pointerLockElement && socket.connected) { socket.emit('toggleBot'); toast('BOT TOGGLED', 1.2); }   // spawn / despawn the SPARRING BOT
     if (e.code === 'KeyR' && !e.repeat && joined && !awaiting && !tumbling) forceFall = true;       // "I am stuck": handled exactly like a fall
   });
   window.addEventListener('keyup', (e) => { if (e.code === 'Tab') showBoard = false; });

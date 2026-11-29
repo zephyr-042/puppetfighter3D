@@ -10,6 +10,7 @@
 // LOADOUTS: on 'join' the client sends { name, cosmetics: { body, blade, trail, color, glow } }. The server sanitizes it (src/config.js sanitizeCosmetics), keeps it on the player, broadcasts
 // it in 'init' / 'playerJoined' / 'snapshot', and enforces the asymmetric stats: the body sets maxHp, hit radius, knock resistance and dash cooldown (for the Phase-Dodge flag gate);
 // the blade sets reach, swing cooldown, damage and knockback.
+// SPARRING BOT: a server-simulated dummy player ('bot_1'), see the SPARRING BOT block below. Auto-spawns when exactly one human is connected; any client can toggle it with 'toggleBot'.
 // Run: `npm run build && npm start` (Render: build `npm install && npm run build`, start `npm start`).
 
 import express from 'express';
@@ -187,6 +188,7 @@ function strike(p, q, damage, knockVec, type, now) {
     const k = PARRY.attackerKnock * p.bodyStats.knockResist;
     const attackerKnock = { x: r3(tx / tl * k), y: r3(k * MELEE.knockUp), z: r3(tz / tl * k) };
     p.stunUntil = now + PARRY.attackerStun * 1000;
+    if (p.isBot) { p.vx += attackerKnock.x; p.vy = Math.max(p.vy, 0) + attackerKnock.y; p.vz += attackerKnock.z; p.pendingSlashAt = 0; }   // the bot has no client: shove it here
     io.to('game').emit('parried', { defenderId: q.id, attackerId: p.id, perfect: true, point, attackerKnock, attackerStun: PARRY.attackerStun });
     return false;
   }
@@ -200,14 +202,150 @@ function strike(p, q, damage, knockVec, type, now) {
   q.hp = Math.max(0, q.hp - damage);
   q.lastHitBy = p.id; q.lastHitAt = now; q.lastDamageAt = now;
   const kill = q.hp <= 0;
+  if (q.isBot) botKnock(q, knockVec, kill, now);                                  // the bot has no client to apply knockback: the server does
   io.to('game').emit('hit', { attackerId: p.id, targetId: q.id, damage, knockVec, kill, hp: q.hp, blocked, type });
   if (blocked) io.to('game').emit('parried', { defenderId: q.id, attackerId: p.id, perfect: false, point });
   if (kill) {
     q.dead = true;
     creditKo(q, type === 'slam' ? 'slam' : 'slash');
-    scheduleRespawn(q, KO_RESPAWN_MS);
+    if (q.isBot) scheduleBotRespawn(q); else scheduleRespawn(q, KO_RESPAWN_MS);
   }
   return true;
+}
+
+// ---- SPARRING BOT ------------------------------------------------------------------------------------------------------------------
+// A virtual player ('bot_1' / 'SPARRING BOT') that lives in the `players` map, so it is broadcast in 'playerJoined' / 'playerLeft' / every 30 Hz 'snapshot' and the clients render, damage,
+// ragdoll and KO it exactly like a human. There is no client behind it, so the server simulates its (very small) body: it stands on the Central Duel Deck, faces + strafes toward the nearest
+// human, raises a 0.55 s guard now and then, and swings a REAL slash (telegraphed by 'slashFx', judged 0.28 s later through resolveSlash() + strike(), so dodge / perfect-parry flags apply) every ~2.4 s.
+// Hits give it server-side knockback (strike -> botKnock): it flies, tumbles (ragdoll flag) and can be knocked off the deck; below BOT_VOID_Y a fall credits the last attacker like any ring-out.
+// Lifecycle: exactly 1 human -> the bot appears; a 2nd human -> it leaves, unless it was toggled on ('toggleBot'); toggling it off keeps it away until everybody has left.
+const BOT_ID = 'bot_1';
+const BOT_COSMETICS = { body: 'monolith', blade: 'cleaver', trail: 'wings', color: 0x475569, glow: 0xffaa00 };
+const DECK_Y = 5.0, DECK_HX = 12.5, DECK_HZ = 6.8;                // Central Duel Deck: feet height + half extents (metres)
+const BOT_SPEED = 6.5, BOT_STOP = 3.2, BOT_ATTACK_RANGE = 4.2;     // m / s toward the player, stop distance, slash range
+const BOT_SLASH_MS = 2400, BOT_WINDUP_MS = 280, BOT_GUARD_MS = 550, BOT_RESPAWN_MS = 2500;
+const BOT_VOID_Y = -10, BOT_FLOOR_Y = -60, BOT_GRAVITY = 27.5;     // below BOT_VOID_Y = ring-out; the body is frozen at BOT_FLOOR_Y while it waits for its respawn
+let botManual = null;                                             // null = automatic, true = toggled on, false = toggled off
+
+const humanPlayers = () => joinedPlayers().filter((q) => !q.isBot);
+const wrapAngle = (a) => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+
+function resetBot(b, now = Date.now()) {                          // (re)place the bot on the deck with full hp
+  b.x = 0; b.y = DECK_Y; b.z = 0; b.vx = b.vy = b.vz = 0;
+  b.ragdoll = false; b.dead = false; b.respawnPending = false; b.hp = b.maxHp;
+  b.lastHitBy = null; b.lastHitAt = 0; b.lastDamageAt = 0; b.tumbleUntil = 0; b.stunUntil = 0; b.pendingSlashAt = 0;
+  b.parrying = b.perfectParry = false; b.nextSlashAt = now + BOT_SLASH_MS; b.nextGuardAt = now + 3000; b.nextHopAt = now + 800; b.strafeFlipAt = now + 1200;
+}
+function spawnBot() {
+  if (players.has(BOT_ID)) return;
+  const b = {
+    id: BOT_ID, isBot: true, joined: true, name: 'SPARRING BOT', color: BOT_COSMETICS.color,
+    x: 0, y: DECK_Y, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, height: STAND_HEIGHT,
+    sliding: false, dashing: false, wallRunning: false, grappleActive: false, grappleAnchor: null, ragdoll: false,
+    ko: 0, ping: 0, lastState: 0, respawnPending: false,
+    hp: MELEE.maxHp, maxHp: MELEE.maxHp, dead: false, lastHitBy: null, lastHitAt: 0, lastDamageAt: 0, lastSlash: 0,
+    slidingAt: 0, divingAt: 0, divingY: 0,
+    parrying: false, perfectParry: false, dodging: false, parryStart: 0, dodgeStart: 0, stunUntil: 0,
+    cosmetics: null, bodyStats: null, bladeStats: null, radiusM: 0.35,
+    tumbleUntil: 0, pendingSlashAt: 0, nextSlashAt: 0, nextGuardAt: 0, nextHopAt: 0, strafeDir: 1, strafeFlipAt: 0,
+  };
+  applyLoadout(b, sanitizeCosmetics(BOT_COSMETICS));
+  resetBot(b);
+  players.set(BOT_ID, b);
+  io.to('game').emit('playerJoined', publicPlayer(b));
+  console.log('+ SPARRING BOT spawned');
+}
+function despawnBot() {
+  if (!players.delete(BOT_ID)) return;
+  io.emit('playerLeft', BOT_ID);
+  console.log('- SPARRING BOT removed');
+}
+// automatic rule + manual override, re-evaluated whenever a human joins / leaves or the bot is toggled
+function syncBot() {
+  const h = humanPlayers().length, present = players.has(BOT_ID);
+  if (h === 0) { if (present) despawnBot(); botManual = null; return; }
+  if (botManual === true) { if (!present) spawnBot(); return; }
+  if (botManual === false) { if (present) despawnBot(); return; }
+  if (h === 1 && !present) spawnBot(); else if (h !== 1 && present) despawnBot();
+}
+function scheduleBotRespawn(b, delay = BOT_RESPAWN_MS) {          // after any KO or void fall
+  b.respawnPending = true; b.ragdoll = true; b.pendingSlashAt = 0;
+  setTimeout(() => { if (players.get(BOT_ID) === b) resetBot(b); }, delay);
+}
+// strike() hands the bot its (already resisted / blocked) knockback: there is no client to apply it, so the server does. A heavy hit or a KO sends it tumbling (ragdoll flag).
+function botKnock(b, kv, kill, now) {
+  b.vx += kv.x; b.vy = Math.max(b.vy, 0) + kv.y; b.vz += kv.z;
+  b.stunUntil = now + MELEE.hitStun * 1000; b.pendingSlashAt = 0;
+  if (kill || Math.hypot(kv.x, kv.z) >= MELEE.tumbleKnock * SCALE) { b.tumbleUntil = now + MELEE.tumbleTime * 1000; b.ragdoll = true; }
+}
+function botTarget(b) {                                           // nearest human that is up and fighting (falls back to any human)
+  let best = null, bd = Infinity, any = null, ad = Infinity;
+  for (const q of humanPlayers()) {
+    const d = Math.hypot(q.x - b.x, q.z - b.z);
+    if (d < ad) { ad = d; any = q; }
+    if (!q.dead && !q.ragdoll && !q.respawnPending && d < bd) { bd = d; best = q; }
+  }
+  return best || any;
+}
+// one 30 Hz step of the bot: AI + a tiny physics (deck floor, gravity, friction, no floor beyond the deck edge)
+function botTick(now, dt) {
+  const b = players.get(BOT_ID);
+  if (!b) return;
+  if (b.parrying) {
+    if (now - b.parryStart > BOT_GUARD_MS) { b.parrying = false; b.perfectParry = false; }
+    else b.perfectParry = now - b.parryStart <= PARRY.perfectWindow * 1000;
+  }
+  const downed = b.dead || b.respawnPending, tumbling = now < b.tumbleUntil;
+  const onDeck = Math.abs(b.x) <= DECK_HX && Math.abs(b.z) <= DECK_HZ;
+  const controllable = !downed && !tumbling && now >= b.stunUntil && onDeck && b.y <= DECK_Y + 0.6;
+  const grounded = onDeck && b.y <= DECK_Y + 0.001 && b.vy <= 0.001;
+  const tg = controllable ? botTarget(b) : null;
+
+  if (controllable && tg) {
+    const dx = tg.x - b.x, dz = tg.z - b.z, dist = Math.hypot(dx, dz) || 1e-6, ux = dx / dist, uz = dz / dist;
+    b.yaw = wrapAngle(b.yaw + wrapAngle(Math.atan2(ux, uz) - b.yaw) * Math.min(1, dt * 10));            // face the player
+    let mx, mz;
+    if (dist > BOT_STOP) { mx = ux; mz = uz; }                                                           // close in at BOT_SPEED
+    else {                                                                                               // circle-strafe, backing off if crowded
+      if (now > b.strafeFlipAt) { b.strafeDir = -b.strafeDir; b.strafeFlipAt = now + 900 + Math.random() * 1100; }
+      mx = -uz * b.strafeDir * 0.6; mz = ux * b.strafeDir * 0.6;
+      if (dist < 2.2) { mx -= ux * 0.5; mz -= uz * 0.5; }
+    }
+    const k = Math.min(1, dt * 8);
+    b.vx += (mx * BOT_SPEED - b.vx) * k; b.vz += (mz * BOT_SPEED - b.vz) * k;
+    if (grounded && dist > BOT_STOP && now >= b.nextHopAt) { b.vy = 4.2; b.nextHopAt = now + 900 + Math.random() * 600; }   // little hops while closing in
+    // guard: a 0.55 s parry now and then (perfect during the first PARRY.perfectWindow s)
+    if (!b.parrying && !b.pendingSlashAt && now >= b.nextGuardAt && dist < 6) { b.parrying = true; b.perfectParry = true; b.parryStart = now; b.nextGuardAt = now + 3500 + Math.random() * 3500; }
+    // slash: telegraph now (everybody sees the swing), judge BOT_WINDUP_MS later so the player has time to parry / phase-dodge
+    if (!b.pendingSlashAt && !b.parrying && now >= b.nextSlashAt && dist <= BOT_ATTACK_RANGE) {
+      b.pendingSlashAt = now + BOT_WINDUP_MS; b.lastSlash = now; b.nextSlashAt = now + BOT_SLASH_MS + (Math.random() * 2 - 1) * 300;
+      io.to('game').emit('slashFx', { id: b.id, yaw: r3(Math.atan2(ux, uz)), type: 'slash' });
+    }
+  } else if (controllable) { b.vx *= 0.8; b.vz *= 0.8; }
+  else if (grounded) { b.vx *= 0.86; b.vz *= 0.86; }                                                     // knocked / stunned on the deck: slide to a stop
+
+  if (b.pendingSlashAt && now >= b.pendingSlashAt) {                                                     // the swing lands: a real server-validated slash
+    b.pendingSlashAt = 0;
+    if (!downed && !tumbling && now >= b.stunUntil) {
+      const res = resolveSlash(b, { dir: { x: Math.sin(b.yaw), z: Math.cos(b.yaw) }, speed: 330 }, humanPlayers(), 'slash');
+      for (const h of res.hits) strike(b, h.target, h.damage, h.knockVec, 'slash', now);
+    }
+  }
+
+  // integrate: horizontal, then vertical with the deck as the only floor
+  b.x += b.vx * dt; b.z += b.vz * dt;
+  if (controllable) { b.x = Math.max(-DECK_HX, Math.min(DECK_HX, b.x)); b.z = Math.max(-DECK_HZ, Math.min(DECK_HZ, b.z)); }   // only a knock-back can take it off the deck
+  const overDeck = Math.abs(b.x) <= DECK_HX && Math.abs(b.z) <= DECK_HZ;
+  b.vy -= BOT_GRAVITY * dt; b.y += b.vy * dt;
+  if (overDeck && b.y <= DECK_Y && b.vy <= 0) { b.y = DECK_Y; b.vy = 0; }
+  if (b.y < BOT_FLOOR_Y) { b.y = BOT_FLOOR_Y; b.vx = b.vy = b.vz = 0; }
+  b.ragdoll = downed || tumbling || !overDeck;                                                           // off the deck = already tumbling to its doom
+
+  if (b.y < BOT_VOID_Y && !b.respawnPending) {                                                           // ring-out
+    if (b.lastHitBy && now - b.lastHitAt <= MELEE.voidCredit * 1000) creditKo(b, 'void');
+    b.lastHitBy = null;
+    scheduleBotRespawn(b);
+  }
 }
 
 io.on('connection', (socket) => {
@@ -232,9 +370,19 @@ io.on('connection', (socket) => {
   // the client reports its measured round-trip time (shown on the scoreboard)
   socket.on('ping', (rtt) => { p.ping = Math.round(num(rtt, p.ping, 9999)); });
 
+  // spawn / despawn the SPARRING BOT on demand (a manual choice overrides the automatic 1-human rule until everybody has left)
+  let lastToggle = 0;
+  socket.on('toggleBot', () => {
+    if (!p.joined) return;
+    const now = Date.now();
+    if (now - lastToggle < 400) return;
+    lastToggle = now;
+    if (players.has(BOT_ID)) { botManual = false; despawnBot(); } else { botManual = true; spawnBot(); }
+  });
+
   socket.on('join', (data) => {
     if (p.joined) return;
-    if (joinedPlayers().length >= MAX_PLAYERS) { socket.emit('full', { max: MAX_PLAYERS }); return; }
+    if (humanPlayers().length >= MAX_PLAYERS) { socket.emit('full', { max: MAX_PLAYERS }); return; }
     p.name = cleanName(data && data.name, id);
     applyLoadout(p, sanitizeCosmetics(data && (data.cosmetics || { color: data.color })));   // legacy clients only send a colour
     const spawn = pickSpawn(id);
@@ -244,7 +392,8 @@ io.on('connection', (socket) => {
     socket.join('game');
     socket.emit('init', { id, spawn, hp: p.hp, maxHp: p.maxHp, cosmetics: p.cosmetics, players: joinedPlayers().map(publicPlayer), serverTime: Date.now() });
     socket.to('game').emit('playerJoined', publicPlayer(p));
-    console.log(`+ ${p.name} (${id}) joined as ${p.cosmetics.body}/${p.cosmetics.blade}, ${joinedPlayers().length} online`);
+    console.log(`+ ${p.name} (${id}) joined as ${p.cosmetics.body}/${p.cosmetics.blade}, ${humanPlayers().length} online`);
+    syncBot();                                                    // exactly one human -> the sparring bot appears, a second one sends it away
   });
 
   // volatile 30 Hz state packet from the owning client (client-authoritative; values are only sanity-clamped)
@@ -335,7 +484,8 @@ io.on('connection', (socket) => {
     const was = p.joined;
     players.delete(id);
     io.emit('playerLeft', id);
-    if (was) console.log(`- ${p.name} (${id}) left, ${joinedPlayers().length} online`);
+    if (was) console.log(`- ${p.name} (${id}) left, ${humanPlayers().length} online`);
+    syncBot();
   });
 });
 
@@ -344,6 +494,7 @@ setInterval(() => {
   const list = joinedPlayers();
   if (!list.length) return;
   const now = Date.now();
+  botTick(now, 1 / SNAPSHOT_HZ);                                   // the sparring bot's AI + mini physics (before regen and the snapshot)
   for (const p of list) {                                          // slow hit-point regeneration once MELEE.regenDelay seconds have passed without damage
     if (!p.dead && p.hp < p.maxHp && now - p.lastDamageAt > MELEE.regenDelay * 1000) p.hp = Math.min(p.maxHp, p.hp + MELEE.regenRate / SNAPSHOT_HZ);
   }
