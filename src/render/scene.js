@@ -45,7 +45,7 @@ import DISTRICT_MAP, { PALETTE, floorSlabs, rampSpan, boxSpan } from '../game/ma
 // ---- look tuning (everything the twilight mood depends on lives here) --------------------------------------------------------
 const TRIM_COLOR = 0x5b6577, TILE_M = 5, PANEL_M = 2.5;                    // cool dark steel coping trim; floor grid tile (metres); panel texture tile on boxes / ramps (metres)
 const SKY_STOPS = [[0, '#090e1a'], [0.5, '#162238'], [1, '#2a3750']];      // deep indigo zenith -> mid-sky -> misty slate horizon (screen space, top -> bottom)
-const FOG = { color: 0x162033, density: 0.0085 };                           // exponential twilight haze: softens far visibility across the rooftop so glows, embers and blades shine vividly
+const FOG = { color: 0x162033, density: 0.0155 };                           // rich twilight haze across the platform: cuts far visibility and makes glows, blades, and embers shine
 const SUN = { color: 0xdbeafe, intensity: 1.75, offset: [34, 70, 24] };     // crisp cool moonlight, high in the sky: short, hard shadows
 const HEMI = { sky: 0x64748b, ground: 0x1e293b, intensity: 1.35 };          // balanced cool fill: shadowed faces stay readable, but the roof stays dark
 const EXPOSURE = 0.9;                                                       // used only with the neutral tone mapper (hue-preserving highlight roll-off); see createScene
@@ -1649,42 +1649,43 @@ export function createScene() {
     };
   }
 
-  // ---- ATMOSPHERE: volumetric rooftop mist puffs (1 InstancedMesh, 32 soft camera-facing clouds with proximity fade) ----
-  const HAZE_N = 32;
-  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0xffffff, transparent: true, opacity: 0.11, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: true });
+    // ---- ATMOSPHERE: rich volumetric rooftop mist clouds (1 InstancedMesh, 64 soft camera-facing clouds across the platform & decks) ----
+  const HAZE_N = 64;
+  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0xffffff, transparent: true, opacity: 0.24, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: true });
   const hazeMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), hazeMat, HAZE_N);
   hazeMesh.frustumCulled = false; hazeMesh.castShadow = false; hazeMesh.receiveShadow = false; hazeMesh.renderOrder = 2;
   const hazeData = [];
   {
     const hr = makeRnd(4040), hm = new THREE.Matrix4(), hq = new THREE.Quaternion(), hs = new THREE.Vector3(), hp = new THREE.Vector3(), hc = new THREE.Color();
     for (let i = 0; i < HAZE_N; i++) {
-      const high = i >= 22;                                                 // 22 mist clouds across ground arena (y 1.5..4.5m), 10 across upper decks (y 6.0..10.5m)
-      const x = (hr() * 2 - 1) * 54, z = (hr() * 2 - 1) * 38, y = (high ? 6.0 : 1.5) + hr() * (high ? 4.5 : 3.0);
-      const sz = 14 + hr() * 14, ph = hr() * 6.2832, spd = 0.22 + hr() * 0.3;
+      const high = i >= 44;                                                 // 44 mist banks across main platform (y 1.2..4.2m), 20 across upper decks & duel deck (y 5.5..10.5m)
+      const x = (hr() * 2 - 1) * 56, z = (hr() * 2 - 1) * 38, y = (high ? 5.5 : 1.2) + hr() * (high ? 5.0 : 3.0);
+      const sz = 18 + hr() * 16, ph = hr() * 6.2832, spd = 0.22 + hr() * 0.3;
       hazeData.push({ x, y, z, sz, ph, spd, flip: i & 1 ? -1 : 1 });
-      hazeMesh.setMatrixAt(i, hm.compose(hp.set(x, y, z), hq.identity(), hs.set(sz, sz * 0.65, 1)));
-      hazeMesh.setColorAt(i, hc.setHex(0x4b6085));
+      hazeMesh.setMatrixAt(i, hm.compose(hp.set(x, y, z), hq.identity(), hs.set(sz, sz * 0.55, 1)));
+      hazeMesh.setColorAt(i, hc.setHex(0x637ba6));
     }
     hazeMesh.instanceMatrix.needsUpdate = true; hazeMesh.instanceColor.needsUpdate = true;
     scene.add(hazeMesh);
   }
-  const _hm = new THREE.Matrix4(), _hs = new THREE.Vector3(), _hp = new THREE.Vector3(), _hc = new THREE.Color(), _hBase = new THREE.Color(0x4b6085);
+  const _hm = new THREE.Matrix4(), _hs = new THREE.Vector3(), _hp = new THREE.Vector3(), _hc = new THREE.Color(), _hBase = new THREE.Color(0x637ba6);
   function updateHaze(tt) {
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
     for (let i = 0; i < HAZE_N; i++) {
       const h = hazeData[i];
-      const wx = h.x + Math.sin(tt * 0.16 + h.ph) * 2.8 + Math.cos(tt * 0.1 * h.spd + h.ph) * 1.5;
-      const wy = h.y + Math.sin(tt * 0.22 + h.ph * 1.7) * 0.45;
-      const wz = h.z + Math.cos(tt * 0.14 + h.ph * 1.3) * 2.4;
+      const wx = h.x + Math.sin(tt * 0.16 + h.ph) * 3.2 + Math.cos(tt * 0.1 * h.spd + h.ph) * 1.6;
+      const wy = h.y + Math.sin(tt * 0.22 + h.ph * 1.7) * 0.5;
+      const wz = h.z + Math.cos(tt * 0.14 + h.ph * 1.3) * 2.8;
       const sc = 0.94 + 0.08 * Math.sin(tt * 0.3 + h.ph);
-      hazeMesh.setMatrixAt(i, _hm.compose(_hp.set(wx, wy, wz), camera.quaternion, _hs.set(h.sz * sc * h.flip, h.sz * 0.65 * sc, 1)));
+      hazeMesh.setMatrixAt(i, _hm.compose(_hp.set(wx, wy, wz), camera.quaternion, _hs.set(h.sz * sc * h.flip, h.sz * 0.55 * sc, 1)));
       const d = Math.hypot(wx - cx, wy - cy, wz - cz);
-      const prox = sstep(3.5, 12.0, d);                                     // fades out smoothly when you walk close so it never clips or washes out your screen
+      const prox = sstep(3.0, 10.5, d);                                     // fades out smoothly right in front of your camera while keeping mid-range & far platform misty
       hazeMesh.setColorAt(i, _hc.copy(_hBase).multiplyScalar(prox));
     }
     hazeMesh.instanceMatrix.needsUpdate = true;
     if (hazeMesh.instanceColor) hazeMesh.instanceColor.needsUpdate = true;
   }
+
 
 
   // one tick for every environmental layer (the puppets, pooled FX and all the atmosphere run from view.update(dt))
