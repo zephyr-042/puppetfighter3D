@@ -94,6 +94,8 @@ export const JUMP = {
   airAccel: 13,        // acceleration factor: max added per tick = airAccel * runSpeed * dt (still limited by the cap check)
   airTurnRate: 2.6,    // 1 / s: while W (input.fwd) is held in the air, this fraction per second (x STEP per tick) of the angle between the velocity and
                        // the wish direction (the camera-relative keys) is rotated away, keeping the horizontal speed (Titanfall-style look-steering; 0 = pure Source strafing)
+  fastFallAccel: 1400, // units / s^2: extra DOWNWARD acceleration while holding Shift in the air (on top of gravity): pulls you onto targets below along your trajectory, horizontal speed untouched
+  maxFastFall: 720,    // units / s (18 m / s): the fast-fall never pushes the fall speed past this (a faster fall, e.g. a knockback or the Air Dive, is left alone)
 };
 
 // ---- b-hop: landing opens a short window where ground friction / the run-speed clamp is skipped
@@ -131,7 +133,7 @@ export const WALLRUN = {
 
 // ---- dash burst (F): horizontal launch along the held direction (or facing). Keeps runT and any higher speed.
 export const DASH = {
-  speed: 560,          // units / s during the dash (never lowers a faster speed)
+  speed: 520,          // units / s during the dash (never lowers a faster speed). Deliberately BELOW MELEE.dmgSpeedMin: a plain dash can never farm bonus sword damage
   duration: 0.24,       // s the direction is locked
   cooldown: 1.4,       // s between dashes (x the body's dashCdMult)
   airGrav: 250,        // units / s^2 while dashing (floaty, so a dash carries across gaps)
@@ -199,7 +201,7 @@ export const MELEE = {
   attackTime: 0.45,    // s the blade swing lasts (player state `attackT`, drives the swing in scene.js): 120 ms visible PULLBACK windup (SLASH.p0 = 0.40, the telegraph glint) + 180 ms cleave sweep / recovery. The server lands the hit 120 ms after the 'slash' request, i.e. exactly when the sweep starts
   baseDmg: 22,         // damage of a slash at (or below) dmgSpeedMin
   maxDmg: 52,          // damage of a slash at (or above) dmgSpeedMax
-  dmgSpeedMin: 360,    // units / s: horizontal speed where the damage / knockback scaling starts
+  dmgSpeedMin: 530,    // units / s: horizontal speed where the damage / knockback scaling starts. Above the dash (520), b-hop cap (BHOP.maxSpeed 520) and slide boost cap: it takes real parkour momentum (wall-kicks, grapples, ramps)
   dmgSpeedMax: 760,    // units / s: horizontal speed where it is at full strength (= the soft MAX_FLOW_SPEED ceiling in player.js)
   baseKnock: 420,      // units / s of knockback at dmgSpeedMin (horizontal, along the slash direction)
   maxKnock: 880,       // units / s of knockback at dmgSpeedMax: blasts opponents off the roof
@@ -240,8 +242,8 @@ export const PARRY = {
   cooldown: 1.15,      // s from the press until the next parry can start
   blockDmgMult: 0.3,   // regular block: 70 % damage reduction
   blockKnockMult: 0.5, // regular block: half the knockback
-  attackerStun: 0.65,  // s the attacker of a PERFECT parry is staggered (no steering / actions)
-  attackerKnock: 6.0,  // m / s: backward shove on the attacker of a perfect parry (horizontal; the vertical part is MELEE.knockUp of it)
+  attackerStun: 0.85,  // s the attacker of a PERFECT parry is staggered (no steering / actions)
+  attackerKnock: 9.5,   // m / s: backward shove on the attacker of a perfect parry (horizontal; the vertical part is MELEE.knockUp of it)
   hitStop: 0.06,       // s camera + blade freeze when a perfect parry happens to you (client juice)
   shakePerfect: 0.09,  // m: camera shake impulse of a perfect parry (client juice)
   flareTime: 0.35,     // s the crosshair flares after "PARRIED!" (client juice)
@@ -249,7 +251,7 @@ export const PARRY = {
 
 // ---- juice (Slice M1): speed-charged blade, pod lean, hit-stop and camera shake. Purely visual / feel: nothing here touches movement or the server.
 export const JUICE = {
-  chargeFrom: 300,     // units / s: horizontal speed where the blade starts to charge (= MELEE.dmgSpeedMin)
+  chargeFrom: 530,     // units / s: horizontal speed where the blade starts to charge (= MELEE.dmgSpeedMin, so the glow only appears once the bonus damage does)
   chargeTo: 760,       // units / s: speed where the blade is fully charged = full 75 damage lethal slash (= MELEE.dmgSpeedMax)
   bladeGlowMin: 0.6,   // blade emissiveIntensity at chargeFrom (and below)
   bladeGlowMax: 2.4,   // blade emissiveIntensity at chargeTo

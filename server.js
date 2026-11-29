@@ -22,7 +22,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
-import DISTRICT_MAP from './src/game/maps.js';
+import DISTRICT_MAP, { boxSpan, rampSpan } from './src/game/maps.js';
 import { SCALE, MELEE, PARRY, DASH, sanitizeCosmetics, loadoutStats } from './src/config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -41,6 +41,67 @@ const STAND_HEIGHT = 1.8;                                         // metres (72 
 const CORS_ORIGINS = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()) : null;   // dev only (vite on another port)
 
 const SPAWNS = DISTRICT_MAP.spawns.map((s) => ({ x: s.x * SCALE, y: (s.y || 0) * SCALE, z: s.z * SCALE }));
+
+// ---- line of sight (solid geometry) ------------------------------------------------------------------------------------------------
+// A slash, uppercut or dive-slam shockwave never reaches through solid level geometry: the straight segment between the two chest points is tested against every box, pillar and ramp wedge.
+// Everything is in metres; each solid is shrunk by LOS_PAD so a player hugging a wall, standing on a ledge or on a ramp surface is never blocked by the very thing they touch.
+const LOS_PAD = 0.04;
+const mm = (u) => u * SCALE;
+const LOS_BOXES = DISTRICT_MAP.boxes.map((b) => {
+  const sp = boxSpan(b);
+  return { x0: mm(b.x - b.hw) + LOS_PAD, x1: mm(b.x + b.hw) - LOS_PAD, y0: mm(sp.y0) + LOS_PAD, y1: mm(sp.top) - LOS_PAD, z0: mm(b.z - b.hd) + LOS_PAD, z1: mm(b.z + b.hd) - LOS_PAD };
+}).filter((b) => b.x0 < b.x1 && b.y0 < b.y1 && b.z0 < b.z1);
+const LOS_PILLARS = (DISTRICT_MAP.pillars || []).map((p) => ({ x: mm(p.x), z: mm(p.z), r: mm(p.r) - LOS_PAD, h: mm(p.h) })).filter((p) => p.r > 0);
+const LOS_RAMPS = (DISTRICT_MAP.ramps || []).map((r) => {            // a ramp is a wedge: local u runs up the slope (world dir (cos, -sin) of rotY), w across it, the surface rises from y0 to y1
+  const s = rampSpan(r);
+  return { cx: mm(s.cx), cz: mm(s.cz), c: Math.cos(s.rotY), sn: Math.sin(s.rotY), hl: mm(s.len) / 2 - LOS_PAD, hw: mm(s.wid) / 2 - LOS_PAD, L: mm(s.len), base: mm(s.base) + LOS_PAD, y0: mm(s.y0), y1: mm(s.y1) };
+});
+
+// clip the segment a + t * d (t in 0..1) against an axis-aligned box; returns the [t0, t1] overlap or null
+function clipSegBox(ax, ay, az, dx, dy, dz, x0, x1, y0, y1, z0, z1) {
+  let t0 = 0, t1 = 1;
+  const A = [ax, ay, az], D = [dx, dy, dz], LO = [x0, y0, z0], HI = [x1, y1, z1];
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(D[i]) < 1e-9) { if (A[i] < LO[i] || A[i] > HI[i]) return null; continue; }
+    let ta = (LO[i] - A[i]) / D[i], tb = (HI[i] - A[i]) / D[i];
+    if (ta > tb) { const k = ta; ta = tb; tb = k; }
+    if (ta > t0) t0 = ta;
+    if (tb < t1) t1 = tb;
+    if (t0 > t1) return null;
+  }
+  return [t0, t1];
+}
+
+// true when solid geometry blocks the straight line from (ax, ay, az) to (bx, by, bz), metres
+function isObstructed(ax, ay, az, bx, by, bz) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  for (const b of LOS_BOXES) if (clipSegBox(ax, ay, az, dx, dy, dz, b.x0, b.x1, b.y0, b.y1, b.z0, b.z1)) return true;
+  for (const p of LOS_PILLARS) {                                       // 2D segment-vs-circle, then the height of the segment inside the circle against the pillar's span
+    const fx = ax - p.x, fz = az - p.z, a = dx * dx + dz * dz, c = fx * fx + fz * fz - p.r * p.r;
+    let lo = 0, hi = 1;
+    if (a < 1e-12) { if (c > 0) continue; }
+    else {
+      const b2 = 2 * (fx * dx + fz * dz), disc = b2 * b2 - 4 * a * c;
+      if (disc < 0) continue;
+      const sq = Math.sqrt(disc);
+      lo = Math.max(0, (-b2 - sq) / (2 * a)); hi = Math.min(1, (-b2 + sq) / (2 * a));
+      if (lo > hi) continue;
+    }
+    const ya = ay + dy * lo, yb = ay + dy * hi;
+    if (Math.min(ya, yb) <= p.h && Math.max(ya, yb) >= 0) return true;
+  }
+  for (const r of LOS_RAMPS) {                                         // segment into the ramp's local frame, clip to its box, then keep the part that is BELOW the sloped top face
+    const lax = ax - r.cx, laz = az - r.cz, lbx = bx - r.cx, lbz = bz - r.cz;
+    const ua = lax * r.c - laz * r.sn, wa = lax * r.sn + laz * r.c, ub = lbx * r.c - lbz * r.sn, wb = lbx * r.sn + lbz * r.c;
+    const du = ub - ua, dw = wb - wa, top = Math.max(r.y0, r.y1);
+    const t = clipSegBox(ua, ay, wa, du, dy, dw, -r.hl, r.hl, r.base, top, -r.hw, r.hw);
+    if (!t) continue;
+    const surf = (u) => r.y0 + (r.y1 - r.y0) * (u + r.L / 2) / r.L;
+    const g0 = ay + dy * t[0] - surf(ua + du * t[0]) + LOS_PAD, g1 = ay + dy * t[1] - surf(ua + du * t[1]) + LOS_PAD;
+    if (Math.min(g0, g1) <= 0) return true;                            // g is linear along the clipped piece: some part of it is under the surface
+  }
+  return false;
+}
 
 // ---- http ------------------------------------------------------------------------------------------------------------------------
 const app = express();
@@ -147,6 +208,7 @@ function resolveSlash(p, data, others, type = 'slash', opts = {}) {
     if (dist > reach) continue;
     if (dist > q.radiusM + 0.1 && (tx * dx + tz * dz) / dist < (opts.coneCos ?? MELEE.coneCos)) continue;
     if (Math.abs((q.y + q.height / 2) - aCy) >= VERT_M) continue;
+    if (isObstructed(p.x, p.y + p.height * 0.55, p.z, q.x, q.y + q.height * 0.55, q.z)) continue;   // no hits through boxes, pillars, deck floors / ledges or ramp undersides
     hits.push({ target: q, damage, knockVec });
   }
   return { dx, dz, speed, hits };
@@ -488,6 +550,7 @@ io.on('connection', (socket) => {
       if (q.id === id || q.dead || q.ragdoll || q.respawnPending) continue;
       const dx = q.x - x, dz = q.z - z, dist = Math.hypot(dx, dz);
       if (dist > R || Math.abs(q.y - y) >= V) continue;
+      if (isObstructed(x, y + 0.35, z, q.x, q.y + q.height * 0.55, q.z)) continue;   // the shockwave is stopped by solid geometry too
       const ux = dist > 0.05 ? dx / dist : Math.sin(p.yaw), uz = dist > 0.05 ? dz / dist : Math.cos(p.yaw);
       strike(p, q, diveDmg, { x: r3(ux * knock), y: r3(knock * MELEE.diveKnockUp), z: r3(uz * knock) }, 'slam', now);
     }

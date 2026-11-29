@@ -74,7 +74,7 @@ export function applyKnockback(s, kx, ky, kz, stun = MELEE.hitStun) {
   s.vx += kx; s.vz += kz;
   s.vy = Math.max(s.vy, 0) + ky;
   s.stunT = Math.max(s.stunT, stun);
-  s.lungeT = 0; s.lungeDelay = 0; s.dashT = 0; s.sliding = false; s.crouching = false; s.wallRunning = false; s.mantleT = 0; s.bhopTimer = 0; s.diving = false;
+  s.lungeT = 0; s.lungeDelay = 0; s.attackT = 0; s.dashT = 0; s.sliding = false; s.crouching = false; s.wallRunning = false; s.mantleT = 0; s.bhopTimer = 0; s.diving = false;   // a hit (or a perfect parry on YOUR slash) cancels any swing / lunge / dive on the spot
   if (s.grappleActive) endGrapple(s);
 }
 
@@ -431,7 +431,12 @@ export function stepPlayer(s, inp, ctx) {
   }
   else if (grappling) s.vy -= m(GRAPPLE.gravity) * STEP;      // hooked: lighter gravity so swings carry
   else if (grounded && s.vy <= 0) s.vy = -0.5;
-  else s.vy -= m(dashing ? DASH.airGrav : (s.vy > 0 ? JUMP.gravRise : JUMP.gravFall)) * STEP;
+  else {
+    s.vy -= m(dashing ? DASH.airGrav : (s.vy > 0 ? JUMP.gravRise : JUMP.gravFall)) * STEP;
+    // Fast-fall dive aiming: Shift held in the air (not wall-running / hooked / diving: those branches are above) adds downward pull, capped at maxFastFall. Only vy is touched: the horizontal
+    // speed (and the air-strafe / look-steering that works on it) is 100 % preserved, so a fast jump bends down onto a target along the same trajectory. A dash keeps its floaty carry.
+    if (!grounded && !dashing && inp.slide && s.vy > -m(JUMP.maxFastFall)) s.vy = Math.max(s.vy - m(JUMP.fastFallAccel) * STEP, -m(JUMP.maxFastFall));
+  }
 
   // ---- capsule height: eases to the slide height while sliding, back to standing only when there is headroom
   const standH = m(PUPPET.height), slideH = m(SLIDE.height);

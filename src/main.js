@@ -628,6 +628,7 @@ async function boot() {
     }
     if (meAtk) {                                            // your slash was parried: shoved back + staggered (stunT locks the input, same as `locked`, but survives the per-tick reset)
       toast('PARRIED!  staggered', 1.0);
+      hitStopT = Math.max(hitStopT, PARRY.hitStop); shakeAmp = Math.max(shakeAmp, JUICE.shakeHurt); flashEdge('gold', 'ltrb');   // being parried hurts: freeze, shake, gold screen edge
       if (!awaiting && !tumbling && attackerKnock) applyKnockback(me, attackerKnock.x, attackerKnock.y, attackerKnock.z, attackerStun || PARRY.attackerStun);
     }
   });
