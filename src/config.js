@@ -131,8 +131,8 @@ export const WALLRUN = {
 
 // ---- dash burst (F): horizontal launch along the held direction (or facing). Keeps runT and any higher speed.
 export const DASH = {
-  speed: 450,          // units / s during the dash (never lowers a faster speed)
-  duration: 0.2,       // s the direction is locked
+  speed: 560,          // units / s during the dash (never lowers a faster speed)
+  duration: 0.24,       // s the direction is locked
   cooldown: 1.4,       // s between dashes (x the body's dashCdMult)
   airGrav: 250,        // units / s^2 while dashing (floaty, so a dash carries across gaps)
   dodgeIframes: 0.22,  // s of Phase-Dodge invulnerability from the moment F triggers a dash (state.dodgeT): a server 'hit' that arrives in this window is ignored locally
@@ -193,7 +193,7 @@ export const MANTLE = {
 // Damage and knockback scale LINEARLY with the horizontal speed you bring into the swing (dmgSpeedMin -> dmgSpeedMax), so a b-hop / wall-run / grapple slash hits hardest.
 // The equipped blade (LOADOUTS.blades) multiplies reach / cooldown / damage / knockback / lunge on top of these numbers; the target's body multiplies the knockback it takes.
 export const MELEE = {
-  reach: 180,          // old units (4.5 m): forward reach of the cleave (measured to the target's capsule axis, + the target's radius on the server)
+  reach: 135,          // old units (4.5 m): forward reach of the cleave (measured to the target's capsule axis, + the target's radius on the server)
   coneCos: 0.65,       // cosine of the half-angle of the cleave cone (~50 degrees each side): generous, the lunge does the rest
   cooldown: 0.55,      // s between slashes (client gate + server gate), x the blade's cdMult
   attackTime: 0.22,    // s the blade swing lasts (player state `attackT`, drives the 140 degree sweep + crescent trail in scene.js)

@@ -314,23 +314,23 @@ function botTick(now, dt) {
     const k = Math.min(1, dt * 8);
     b.vx += (mx * BOT_SPEED - b.vx) * k; b.vz += (mz * BOT_SPEED - b.vz) * k;
     if (grounded && dist > BOT_STOP && now >= b.nextHopAt) { b.vy = 4.2; b.nextHopAt = now + 900 + Math.random() * 600; }   // little hops while closing in
-    // guard: a 0.55 s parry now and then (perfect during the first PARRY.perfectWindow s)
-    if (!b.parrying && !b.pendingSlashAt && now >= b.nextGuardAt && dist < 6) { b.parrying = true; b.perfectParry = true; b.parryStart = now; b.nextGuardAt = now + 3500 + Math.random() * 3500; }
-    // slash: telegraph now (everybody sees the swing), judge BOT_WINDUP_MS later so the player has time to parry / phase-dodge
-    if (!b.pendingSlashAt && !b.parrying && now >= b.nextSlashAt && dist <= BOT_ATTACK_RANGE) {
-      b.pendingSlashAt = now + BOT_WINDUP_MS; b.lastSlash = now; b.nextSlashAt = now + BOT_SLASH_MS + (Math.random() * 2 - 1) * 300;
-      io.to('game').emit('slashFx', { id: b.id, yaw: r3(Math.atan2(ux, uz)), type: 'slash' });
-    }
-  } else if (controllable) { b.vx *= 0.8; b.vz *= 0.8; }
-  else if (grounded) { b.vx *= 0.86; b.vz *= 0.86; }                                                     // knocked / stunned on the deck: slide to a stop
-
-  if (b.pendingSlashAt && now >= b.pendingSlashAt) {                                                     // the swing lands: a real server-validated slash
-    b.pendingSlashAt = 0;
-    if (!downed && !tumbling && now >= b.stunUntil) {
-      const res = resolveSlash(b, { dir: { x: Math.sin(b.yaw), z: Math.cos(b.yaw) }, speed: 330 }, humanPlayers(), 'slash');
-      for (const h of res.hits) strike(b, h.target, h.damage, h.knockVec, 'slash', now);
-    }
-  }
+        // guard: a 0.55 s parry now and then (perfect during the first PARRY.perfectWindow s)
+        if (!b.parrying && !b.pendingSlashAt && now >= b.nextGuardAt && dist < 6) { b.parrying = true; b.perfectParry = true; b.parryStart = now; b.nextGuardAt = now + 3500 + Math.random() * 3500; }
+        // wind-up telegraph: raise blade stance 360 ms before striking, then emit slashFx + judge hit at the EXACT same instant
+        if (!b.pendingSlashAt && !b.parrying && now >= b.nextSlashAt && dist <= BOT_ATTACK_RANGE) {
+          b.pendingSlashAt = now + 360; b.lastSlash = now; b.nextSlashAt = now + BOT_SLASH_MS + (Math.random() * 2 - 1) * 300;
+        }
+      } else if (controllable) { b.vx *= 0.8; b.vz *= 0.8; }
+      else if (grounded) { b.vx *= 0.86; b.vz *= 0.86; }                                                     // knocked / stunned on the deck: slide to a stop
+    
+      if (b.pendingSlashAt && now >= b.pendingSlashAt) {                                                     // slashFx + hit happen simultaneously (zero post-swing delay)
+        b.pendingSlashAt = 0;
+        if (!downed && !tumbling && now >= b.stunUntil) {
+          const res = resolveSlash(b, { dir: { x: Math.sin(b.yaw), z: Math.cos(b.yaw) }, speed: 330 }, humanPlayers(), 'slash');
+          io.to('game').emit('slashFx', { id: b.id, yaw: r3(res.dx ? Math.atan2(res.dx, res.dz) : b.yaw), type: 'slash' });
+          for (const h of res.hits) strike(b, h.target, h.damage, h.knockVec, 'slash', now);
+        }
+      }    
 
   // integrate: horizontal, then vertical with the deck as the only floor
   b.x += b.vx * dt; b.z += b.vz * dt;
