@@ -1649,35 +1649,43 @@ export function createScene() {
     };
   }
 
-    // ---- ATMOSPHERE: low-lying rooftop haze sheets (1 InstancedMesh, 28 soft planes drifting across ground & Story 2 decks) ----
-  const HAZE_N = 28;
-  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0x5d7299, transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: true });
-  const hazeMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), hazeMat, HAZE_N);
+  // ---- ATMOSPHERE: volumetric rooftop mist puffs (1 InstancedMesh, 32 soft camera-facing clouds with proximity fade) ----
+  const HAZE_N = 32;
+  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0xffffff, transparent: true, opacity: 0.11, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: true });
+  const hazeMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), hazeMat, HAZE_N);
   hazeMesh.frustumCulled = false; hazeMesh.castShadow = false; hazeMesh.receiveShadow = false; hazeMesh.renderOrder = 2;
   const hazeData = [];
   {
-    const hr = makeRnd(4040), hm = new THREE.Matrix4(), hq = new THREE.Quaternion(), hs = new THREE.Vector3(), hp = new THREE.Vector3();
+    const hr = makeRnd(4040), hm = new THREE.Matrix4(), hq = new THREE.Quaternion(), hs = new THREE.Vector3(), hp = new THREE.Vector3(), hc = new THREE.Color();
     for (let i = 0; i < HAZE_N; i++) {
-      const high = i >= 20;                                                 // 20 sheets on ground floor (y 0.3..1.6m), 8 sheets on Story 2 height (y 5.3..6.5m)
-      const x = (hr() * 2 - 1) * 52, z = (hr() * 2 - 1) * 36, y = (high ? 5.3 : 0.3) + hr() * 1.3;
-      const w = 16 + hr() * 18, d = 14 + hr() * 16, ph = hr() * 6.2832, spd = 0.25 + hr() * 0.35;
-      hazeData.push({ x, y, z, w, d, ph, spd, flip: i & 1 ? -1 : 1 });
-      hazeMesh.setMatrixAt(i, hm.compose(hp.set(x, y, z), hq.identity(), hs.set(w, 1, d)));
+      const high = i >= 22;                                                 // 22 mist clouds across ground arena (y 1.5..4.5m), 10 across upper decks (y 6.0..10.5m)
+      const x = (hr() * 2 - 1) * 54, z = (hr() * 2 - 1) * 38, y = (high ? 6.0 : 1.5) + hr() * (high ? 4.5 : 3.0);
+      const sz = 14 + hr() * 14, ph = hr() * 6.2832, spd = 0.22 + hr() * 0.3;
+      hazeData.push({ x, y, z, sz, ph, spd, flip: i & 1 ? -1 : 1 });
+      hazeMesh.setMatrixAt(i, hm.compose(hp.set(x, y, z), hq.identity(), hs.set(sz, sz * 0.65, 1)));
+      hazeMesh.setColorAt(i, hc.setHex(0x4b6085));
     }
-    hazeMesh.instanceMatrix.needsUpdate = true;
+    hazeMesh.instanceMatrix.needsUpdate = true; hazeMesh.instanceColor.needsUpdate = true;
     scene.add(hazeMesh);
   }
-  const _hm = new THREE.Matrix4(), _hq = new THREE.Quaternion(), _hs = new THREE.Vector3(), _hp = new THREE.Vector3();
+  const _hm = new THREE.Matrix4(), _hs = new THREE.Vector3(), _hp = new THREE.Vector3(), _hc = new THREE.Color(), _hBase = new THREE.Color(0x4b6085);
   function updateHaze(tt) {
+    const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
     for (let i = 0; i < HAZE_N; i++) {
       const h = hazeData[i];
-      const dx = Math.sin(tt * 0.18 + h.ph) * 2.4 + Math.cos(tt * 0.11 * h.spd + h.ph) * 1.4;
-      const dz = Math.cos(tt * 0.15 + h.ph * 1.3) * 2.0;
+      const wx = h.x + Math.sin(tt * 0.16 + h.ph) * 2.8 + Math.cos(tt * 0.1 * h.spd + h.ph) * 1.5;
+      const wy = h.y + Math.sin(tt * 0.22 + h.ph * 1.7) * 0.45;
+      const wz = h.z + Math.cos(tt * 0.14 + h.ph * 1.3) * 2.4;
       const sc = 0.94 + 0.08 * Math.sin(tt * 0.3 + h.ph);
-      hazeMesh.setMatrixAt(i, _hm.compose(_hp.set(h.x + dx, h.y, h.z + dz), _hq.identity(), _hs.set(h.w * sc * h.flip, 1, h.d * sc)));
+      hazeMesh.setMatrixAt(i, _hm.compose(_hp.set(wx, wy, wz), camera.quaternion, _hs.set(h.sz * sc * h.flip, h.sz * 0.65 * sc, 1)));
+      const d = Math.hypot(wx - cx, wy - cy, wz - cz);
+      const prox = sstep(3.5, 12.0, d);                                     // fades out smoothly when you walk close so it never clips or washes out your screen
+      hazeMesh.setColorAt(i, _hc.copy(_hBase).multiplyScalar(prox));
     }
     hazeMesh.instanceMatrix.needsUpdate = true;
+    if (hazeMesh.instanceColor) hazeMesh.instanceColor.needsUpdate = true;
   }
+
 
   // one tick for every environmental layer (the puppets, pooled FX and all the atmosphere run from view.update(dt))
   function updateAtmosphere(dt) {
