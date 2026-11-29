@@ -572,7 +572,7 @@ function createPuppet(scene, cosmetics) {
   const sg = getShared(), wg = getWings();
   const cos0 = sanitizeCosmetics(cosmetics), bp0 = getBody(cos0.body), bg0 = getBlade(cos0.blade);
   const total = m(PUPPET.height);
-  const armor = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.38, metalness: 0.08 });   // low metalness: light colours / Pure White stay bright and true (no env map to reflect), Pitch Black keeps its crisp specular
+  const armor = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.16, roughness: 0.48, metalness: 0.0 });
   const inner = new THREE.MeshStandardMaterial({ color: 0x0b0d12, emissive: 0xffffff, emissiveIntensity: INNER_EMISSIVE, roughness: 0.55, metalness: 0.2 });   // dark inner core with a soft energy tint, seen through the plate gaps
   const core = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: CORE_EMISSIVE, roughness: 0.3, metalness: 0.1 });
   const bladeMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xffffff, emissiveIntensity: BLADE_EMISSIVE, roughness: 0.3, metalness: 0.1 });
@@ -690,6 +690,7 @@ function createPuppet(scene, cosmetics) {
     cos = sanitizeCosmetics(c);
     const base = new THREE.Color(cos.color), glow = new THREE.Color(cos.glow);
     armor.color.copy(base).lerp(DARK_STEEL, ARMOR_DARKEN);
+    armor.emissive.copy(armor.color);
     armor.flatShading = false; armor.needsUpdate = true;
     inner.color.copy(glow).multiplyScalar(0.06); inner.emissive.copy(glow);
     inner.flatShading = false; inner.needsUpdate = true;
