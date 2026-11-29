@@ -15,17 +15,18 @@
 // Melee (Kinetic Slash): Left-Click -> stepPlayer starts the swing + magnetic lunge -> 'slash' { dir, speed } goes to the server, which judges it and answers every client
 // with 'hit' / 'killFeed' ('slashFx' shows other players' swings). A hit on YOU applies the knockback; a heavy hit (or a KO) sends your pod tumbling as the ragdoll.
 // HUD: HP bar (bottom centre), hit-marker round the crosshair, kill feed (top right), red vignette when hit.
-// Slice M1 (feel): Phase-Dodge i-frames (since M2 the SERVER judges them from the 'dodging' flag and answers 'dodged': "DODGED!" + crosshair flash + phase whoosh),
-// speed-charged blade + pod lean (fed to the puppets every frame), and impact juice (0.045 s hit-stop freeze of camera + blade animation and a camera shake when you land a heavy hit / KO).
-// Slice M2 (parry / dodge): Right-Click raises the guard (stance + barrier in scene.js); the SERVER judges every slash against the target's guard / dodge flags and answers with 'dodged' /
-// 'parried' (+ the usual 'hit' for a regular block). A perfect parry: clang, hit-stop + shake, the defender's dash / grapple cooldowns reset, the attacker is shoved back + staggered.
-// Slice M3 (contextual sword moves): Left-Click while sliding = Slide Uppercut (launches the victim 13 m/s up), while falling (vy < -4) = Air Dive Slam: stepPlayer dives at 22 m/s, sets
-// `slamLanded` on touchdown, we send 'slam' {x,y,z}; the server judges the 3 m shockwave and answers 'slamFx' (ring + shake + bass thump here) + 'hit'.
-// SPARRING BOT: the server runs a dummy 'SPARRING BOT' player (auto-spawned when you are alone); it arrives as an ordinary remote player. [B] (pointer-locked) asks the server to toggle it.
-// Audio: createAudio() below is a zero-asset, cinematic Web Audio synth (resonant filtered noise, saturated sub thumps, FM metal rings; a soft-clip WaveShaper bus and jittered pitch keep it grounded and never repetitive), unlocked by the first click / keypress, [M] mutes. Every move has its own sound:
-// slash (blade-pitched: Cleaver deeper, Fang higher), slide uppercut (rising harmonic sweep), air dive (descending whistle, then sub-bass + concrete crackle on touchdown), lethal hit (sub-drop + metal ring).
-// CLASH FX (zero-FPS-cost): sparks + shock-ring waves come from scene.js pools; the screen-space layer (#fxOverlay: speed lines, edge flashes, floating 3D-projected damage numbers, combo badge)
-// is pooled DOM that only animates opacity / transform; a 3.5 degree FOV punch rides on top of the camera on heavy hits and perfect parries.
+// Slice M1 (feel): Phase-Dodge i-frames, speed-charged blade + pod lean, impact juice (hit-stop freeze of camera + blade animation and a camera shake on landed hits).
+// Slice M2 (parry / dodge): Right-Click raises the guard; the SERVER judges every slash against the target's guard / dodge flags and answers with 'dodged' / 'parried'.
+// Slice M3 (contextual sword moves): Left-Click while sliding = Slide Uppercut, while falling (vy < -4) = Air Dive Slam ('slam' -> 'slamFx').
+// SPARRING BOT: the server runs a dummy 'SPARRING BOT' player (auto-spawned when you are alone); [B] (pointer-locked) asks the server to toggle it.
+//
+// TENGEN-VS-GYUTARO PASS (feel / atmosphere only; movement, timing, hitboxes and the server are untouched):
+//   SOUND  createAudio() is now grounded, physical foley instead of airy sci-fi swooshes: every swing is a saturated 145 -> 42 Hz air-displacement boom + 1950 / 3120 Hz singing forged steel
+//          (heavier on the Cleaver, sharper on the Fang); armoured knight boots on stone (a heel thud + plate clink + grit per stride, paced by ground speed through `stepTimer`), a concrete
+//          push-off slam (115 -> 30 Hz + stone crunch) on jumps, wall-kicks and landings (landings scale with the fall velocity); every hit / parry / block is DRY (60-110 ms decay):
+//          iron-on-plate clang + a 135 -> 32 Hz sub-chest thud, no floaty synth tails.
+//   FEEL   a 22 ms micro hit-stop + light shake on every normal landed hit, a 2-frame white -> black #impactFlash on heavy hits / perfect parries / KOs, denser + hotter sparks,
+//          dust / ember puffs on landings, jumps, wall-kicks and dashes, and a camera roll + forward nudge that follows YOUR cleave (settles in the recovery).
 // Loads after: everything
 
 import * as THREE from 'three';
@@ -37,7 +38,7 @@ import { createWorld, addPlayerCapsule, stepWorld, feetPos, placePlayer, hasFall
 import { createPlayerState, stepPlayer, endGrapple, torsoPos, applyKnockback } from './physics/player.js';
 import { spawnRagdoll, syncRagdollMeshes, despawnRagdoll, ragdollCenter, ragdollVelocity } from './physics/ragdoll.js';
 import { readInput, clearInput } from './input.js';
-import { createScene, createPreviewRenderer } from './render/scene.js';
+import { createScene, createPreviewRenderer, SLASH } from './render/scene.js';
 import { createCameraRig, forwardOf, updateCamera, triggerLandDip } from './render/camera.js';
 
 const SEND_EVERY = 2;               // sim ticks per 'state' packet: 60 Hz / 2 = 30 Hz
@@ -49,6 +50,7 @@ const FOV_MIN = 75, FOV_MAX = 105, SENS_MIN = 0.5, SENS_MAX = 2;   // lobby slid
 const $ = (id) => document.getElementById(id);
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+const sstepN = (a, b, x) => { const t = clampN((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const hexStr = (n) => '#' + (n >>> 0).toString(16).padStart(6, '0');
 const cosKey = (c) => c ? [c.body, c.blade, c.trail, c.color, c.glow].join('|') : '';
 const angDiff = (a, b) => { let d = (b - a) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return d; };
@@ -61,11 +63,13 @@ const store = {                                                  // localStorage
 
 // ---- procedural audio (no files): everything is synthesised with Web Audio the moment it is needed ------------------------------------
 // The AudioContext can only start after a user gesture, so the first pointerdown / keydown creates + resumes it; until then every call is a no-op.
-// One-shots: thump / chirp (oscillator pitch sweeps), filtered-noise whooshes. Loops: one white-noise buffer through a bandpass (slide hiss)
+// One-shots: sine / triangle sub thumps (pitch sweeps), filtered-noise grit, FM metal rings. Loops: one white-noise buffer through a bandpass (slide scrape)
 // and one through a lowpass (wind). The loops run all the time and only their gain / cutoff follow the player (setMotion), so there is no
 // start / stop click. All of it goes through a master gain and a compressor, so overlapping sounds can never clip.
+// DESIGN RULE of this pass: physical and dry. Low-end displacement + metal harmonics + stone grit; every impact decays in 60-110 ms; nothing airy, nothing floaty.
 function createAudio(toast) {                                   // toast(msg): optional HUD message callback (the [M] mute notice)
   let ac = null, master = null, satIn = null, noiseBuf = null, pinkBuf = null, hissG = null, hissF = null, windG = null, windF = null, muted = false;
+  let stepTimer = 0, stepFoot = 0;                              // footsteps: seconds until the next boot-fall, and which foot lands next
   const AC = window.AudioContext || window.webkitAudioContext;
   // pitch / texture variation: every swing, hit and jump multiplies its frequencies by this, so two consecutive moves never sound identical
   const jitter = (amt = 0.06) => 1 + (Math.random() * 2 - 1) * amt;
@@ -82,7 +86,7 @@ function createAudio(toast) {                                   // toast(msg): o
     shaper.curve = curve; shaper.oversample = '2x';
     satIn = ac.createGain(); const satOut = ac.createGain(); satOut.gain.value = 0.85;
     satIn.connect(shaper); shaper.connect(satOut); satOut.connect(master);
-    // two reusable 2 s noise buffers shared by every noise sound: white (clicks, air, the loops) and pink (weighty bodies; Paul Kellet filter, normalised)
+    // two reusable 2 s noise buffers shared by every noise sound: white (clicks, grit, the loops) and pink (weighty bodies; Paul Kellet filter, normalised)
     noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -150,69 +154,110 @@ function createAudio(toast) {                                   // toast(msg): o
   const thump = (f0, f1, dur, gain, when = 0) => tone('triangle', f0 * jitter(0.05), f1, dur, gain, when, true);         // saturated body thump
 
   // ---- shared move voices -------------------------------------------------------------------------------------------------------------------------------------
-  // air-slice swing: resonant (Q 2.8) bandpass-filtered pink noise + a low-mid air-displacement thump 150 -> 48 Hz. `p` = blade pitch (Cleaver 0.82 = deeper / heavier / longer, Fang 1.22 = sharper / faster).
+  // heavy forged-steel swing. `p` = blade pitch (Cleaver 0.82 = deeper / heavier / longer, Fang 1.22 = sharper / shorter). Three layers, all tight and physical:
+  //   1. a saturated low-end air-displacement boom, 145 -> 42 Hz (Cleaver 120 -> 36 Hz, bigger; Fang 158 -> 42 Hz, smaller)
+  //   2. a dense low-mid pressure body (pink noise, 520 -> 240 Hz) so the boom has weight, plus a dry steel latch click as the blade cocks back
+  //   3. the singing forged steel: 1950 Hz + 3120 Hz inharmonic metal partials (scaled by the blade pitch), short and ringing, not a synth sweep
+  // The boom lands 90 ms after the click, so it hits as the whip starts through the middle of the arc.
   function swing(v, p) {
-    const j = jitter(), heavy = p < 1, sharp = p > 1, dur = heavy ? 0.23 : sharp ? 0.12 : 0.17;
-    noise('bandpass', 700 * p * j, 2800 * p * j, 2.8, dur, 0.55 * v, 0, false, true);
-    noise('highpass', 2400 * p, 7000 * p, 0.8, dur * 0.6, 0.05 * v, 0.02);                                              // thin air hiss on top
-    tone('triangle', (heavy ? 130 : 150) * j, 48, heavy ? 0.17 : sharp ? 0.09 : 0.13, (heavy ? 0.22 : sharp ? 0.09 : 0.15) * v, 0, true);
+    const j = jitter(0.05), heavy = p < 1, sharp = p > 1, d = 0.09;
+    const f0 = heavy ? 120 : sharp ? 158 : 145, f1 = heavy ? 36 : 42, dur = heavy ? 0.22 : sharp ? 0.1 : 0.16, g = heavy ? 0.72 : sharp ? 0.36 : 0.52;
+    click(heavy ? 1500 : 2100, 0.12 * v);                                                                              // steel latch as the blade cocks back
+    tone('sine', f0 * j, f1, dur, g * v, d, true);                                                                    // sub-whoosh boom
+    if (heavy) tone('sine', 72 * j, 30, 0.2, 0.3 * v, d + 0.01, true);                                                // the Cleaver pushes a lot more air
+    noise('bandpass', 520 * p * j, 240, 1.6, dur * 0.75, 0.3 * v, d, true, true);                                     // dense pressure body
+    const ring = sharp ? 0.2 : heavy ? 0.28 : 0.22, rg = (sharp ? 0.085 : heavy ? 0.045 : 0.06) * v;
+    fm(1950 * p * j, 2.756, 0.35, ring, rg, d + 0.012, true);                                                         // singing steel, 1950 Hz
+    fm(3120 * p * j, 1.52, 0.3, ring * 0.8, rg * 0.7, d + 0.016);                                                     // singing steel, 3120 Hz
   }
-  // 3-layer steel-on-carbon-armour hit: 12 ms crack + 95 ms saturated body thump (155 -> 42 Hz) + a tight 110 ms FM titanium ring (inharmonic 2.756x modulator)
+  // heavy concrete push-off (jumps, wall-kicks): a 115 -> 30 Hz punch + a heel body thump + a stone crunch (bandpassed pink noise + two grit ticks) + a faint plate clink
+  function pushoff(v, w = 0) {
+    const j = jitter(0.05);
+    tone('sine', 115 * j, 30, 0.14, 0.55 * v, w, true);
+    thump(150 * j, 52, 0.07, 0.16 * v, w);
+    noise('bandpass', 1500 * j, 420, 1.2, 0.07, 0.24 * v, w + 0.004, true, true);
+    noise('highpass', 2800 * j, 6000, 0.8, 0.03, 0.08 * v, w + 0.012);
+    fm(2100 * jitter(0.08), 2.756, 0.8, 0.05, 0.03 * v, w + 0.02);
+  }
+  // one armoured boot-fall on stone: a tight heel thud 95 -> 36 Hz + a grit scuff + a plate clink (alternating feet are tuned a little apart)
+  function bootStep(v) {
+    const j = jitter(0.06), side = (stepFoot ^= 1) ? 1 : 0.92;
+    tone('sine', 95 * j * side, 36, 0.09, 0.34 * v, 0, true);
+    noise('lowpass', 1800, 300, 0.8, 0.05, 0.12 * v, 0, true, true);
+    noise('highpass', 3200, 6500, 1, 0.025, 0.05 * v, 0.004);
+    fm((2300 + (stepFoot ? 260 : 0)) * jitter(0.08), 2.756, 0.9, 0.05, 0.035 * v, 0.014);
+  }
+  // iron on armour plate: a 12 ms crack + a 135 -> 32 Hz sub-chest thud + a short iron clang. Everything is gone inside ~100 ms.
   function armorHit(v) {
-    const j = jitter(0.07);
-    crack(0.20 * v);
-    tone('sine', 155 * j, 42, 0.095, (0.34 + 0.14 * v), 0, true); thump(190 * j, 60, 0.07, 0.10 * v);
-    fm(1750 * jitter(0.1), 2.756, 1.8, 0.11, 0.07 + 0.05 * v, 0.004, true);
-    noise('lowpass', 2400, 260, 0.8, 0.12, 0.10 + 0.08 * v, 0, true, true);                                              // pink body noise
+    const j = jitter(0.06);
+    crack(0.22 * v);
+    tone('sine', 135 * j, 32, 0.1, 0.42 + 0.12 * v, 0, true); thump(210 * j, 70, 0.06, 0.12 * v);
+    fm(1450 * jitter(0.08), 2.756, 1.4, 0.08, 0.1 + 0.04 * v, 0.002, true);
+    noise('lowpass', 2200, 400, 0.8, 0.07, 0.1 + 0.06 * v, 0, true, true);
   }
 
   const SFX = {
-    // ---- movement foley: grounded mechanical / hydraulic air bursts, no chirps
-    jump(v = 1) { const j = jitter(); noise('bandpass', 600 * j, 1800 * j, 1.5, 0.09, 0.28 * v, 0, false, true); thump(120, 58, 0.09, 0.22 * v); },                          // hydraulic push + low thud
-    airjump(v = 1) { const j = jitter(); noise('bandpass', 1100 * j, 3600 * j, 1.8, 0.1, 0.30 * v); noise('highpass', 3000, 8000, 0.8, 0.05, 0.10 * v, 0.03); thump(95, 50, 0.07, 0.14 * v); },   // pneumatic burst
-    kick(v = 1) { const j = jitter(); noise('bandpass', 900 * j, 2600 * j, 1.8, 0.11, 0.30 * v, 0, false, true); thump(140, 55, 0.1, 0.26 * v); click(2200, 0.10 * v, 0.01); },        // wall-kick: air burst + thud + latch
-    attach(v = 1) { click(1700, 0.18 * v); thump(105, 52, 0.09, 0.22 * v); },                                                                                                     // magnetic wall latch
-    dash(v = 1) { const j = jitter(); noise('bandpass', 400 * j, 3400 * j, 1.4, 0.24, 0.40 * v, 0, false, true); noise('highpass', 2500, 7500, 0.8, 0.12, 0.08 * v, 0.04); thump(125, 52, 0.12, 0.22 * v); },   // thruster air burst
-    grapple(v = 1) { click(2600, 0.22 * v); noise('bandpass', 1500 * jitter(), 7000, 4, 0.13, 0.20 * v, 0.015);               // crisp latch click + wire zip
-                fm(2900 * jitter(0.05), 2.756, 1.2, 0.07, 0.04 * v, 0.02); thump(110, 56, 0.08, 0.16 * v, 0.01); },
-    // ---- melee swings: resonant air-slice, no tonal sweeps
+    // ---- movement foley: heavy knight boots on stone
+    jump(v = 1) { pushoff(v); },                                                                                         // concrete push-off slam
+    airjump(v = 1) { pushoff(0.65 * v); click(2000, 0.1 * v, 0.01); },                                                   // lighter armoured shove
+    kick(v = 1) { pushoff(v); click(2200, 0.12 * v, 0.01); },                                                            // wall-kick: push-off + plate latch
+    attach(v = 1) { click(1700, 0.18 * v); thump(105, 52, 0.09, 0.22 * v); },                                            // gauntlet latch on the wall
+    dash(v = 1) { pushoff(0.8 * v); noise('bandpass', 700 * jitter(), 300, 1.2, 0.1, 0.2 * v, 0.01, false, true); },     // boot drive + scrape
+    grapple(v = 1) { click(2600, 0.22 * v); noise('bandpass', 1500 * jitter(), 5000, 3, 0.08, 0.12 * v, 0.015);
+                fm(2900 * jitter(0.05), 2.756, 1.0, 0.06, 0.04 * v, 0.02); thump(110, 56, 0.08, 0.16 * v, 0.01); },
+    step(v = 1) { bootStep(v); },                                                                                        // one stride of armoured boots
+    land(v = 1) { const j = jitter(0.05);                                                                                // landing: the push-off slam, scaled by the fall (v)
+                tone('sine', 115 * j, 30, 0.2, 0.62 * v, 0, true); thump(160 * j, 48, 0.1, 0.22 * v);
+                noise('bandpass', 1400 * j, 380, 1.2, 0.09, 0.3 * v, 0.004, true, true);
+                for (let i = 0; i < 3; i++) noise('highpass', 2600 + Math.random() * 2400, 700, 1, 0.025, 0.1 * v, 0.012 + Math.random() * 0.06);
+                fm(2000 * jitter(0.08), 2.756, 0.9, 0.06, 0.04 * v, 0.02); },
+    // ---- melee swings: forged steel cutting air
     slash(v, p = 1) { swing(v, p); },
-    uppercut(v) { const j = jitter();                                                                                     // tight rising wind-shear 280 -> 1400 Hz + metallic unsheathe shimmer
-                noise('bandpass', 280 * j, 1400 * j, 2.8, 0.3, 0.55 * v, 0, false, true); noise('highpass', 1800, 6500, 0.8, 0.14, 0.06 * v, 0.05);
-                noise('bandpass', 3200 * j, 5200, 6, 0.11, 0.10 * v, 0.07); fm(3300 * j, 2.756, 1.2, 0.18, 0.045 * v, 0.07); thump(150, 52, 0.13, 0.13 * v); },
-    dive(v)   { const j = jitter();                                                                                       // descending air rush + rumble as the dive starts
-                noise('bandpass', 1800 * j, 300, 2.8, 0.55, 0.52 * v, 0, false, true); noise('highpass', 2000, 800, 0.8, 0.4, 0.05 * v);
-                tone('triangle', 150 * j, 48, 0.4, 0.14 * v, 0.05, true); },
-    // ---- hits
+    uppercut(v) { const j = jitter(0.05);                                                                                // rising heavy blade: boom + singing steel
+                click(2000, 0.12 * v);
+                tone('sine', 130 * j, 40, 0.18, 0.5 * v, 0.07, true); noise('bandpass', 420 * j, 900, 1.8, 0.14, 0.26 * v, 0.07, true, true);
+                fm(1950 * j, 2.756, 0.35, 0.22, 0.06 * v, 0.085, true); fm(3120 * j, 1.52, 0.3, 0.18, 0.04 * v, 0.09); },
+    dive(v)   { const j = jitter(0.05);                                                                                  // armoured body dropping: descending low-mid rush, no whistle
+                tone('sine', 150 * j, 44, 0.4, 0.45 * v, 0, true); noise('lowpass', 1500 * j, 220, 1.0, 0.3, 0.3 * v, 0, true, true);
+                fm(1950 * j, 2.756, 0.3, 0.18, 0.04 * v, 0.03, true); },
+    // ---- hits: dry iron on plate
     impact(v) { armorHit(v); },
-    lethal(v) { const j = jitter(0.05);                                                                                   // heavy full-speed hit: deeper sub-impact 95 -> 28 Hz + 380 ms steel resonance
-                crack(0.26 * v); tone('sine', 95 * j, 28, 0.5, 0.60 * v, 0, true); thump(160 * j, 44, 0.14, 0.32 * v);
-                noise('lowpass', 2200, 90, 0.8, 0.4, 0.30 * v, 0, true, true);
-                fm(1650 * jitter(0.08), 2.756, 2.2, 0.38, 0.10 * v, 0.004, true); fm(2480 * jitter(0.08), 1.52, 1.6, 0.3, 0.07 * v, 0.008, true); fm(3700, 2.756, 1.2, 0.2, 0.04 * v, 0.012); },
-    // Phase-Dodge: pneumatic air-snap
-    phase(v = 1) { noise('highpass', 5200, 1200, 1.0, 0.1, 0.30 * v); noise('bandpass', 5000, 900, 2.8, 0.2, 0.34 * v, 0.005, false, true); click(3000, 0.10 * v); thump(110, 55, 0.08, 0.12 * v, 0.01); },
+    lethal(v) { const j = jitter(0.05);                                                                                  // heavy full-speed hit: deeper sub-impact 95 -> 28 Hz, still dry
+                crack(0.26 * v); tone('sine', 95 * j, 28, 0.22, 0.6 * v, 0, true); thump(160 * j, 44, 0.1, 0.32 * v);
+                noise('lowpass', 2200, 140, 0.8, 0.16, 0.28 * v, 0, true, true);
+                fm(1650 * jitter(0.08), 2.756, 1.8, 0.12, 0.1 * v, 0.004, true); fm(2480 * jitter(0.08), 1.52, 1.4, 0.1, 0.06 * v, 0.008); },
+    // Phase-Dodge: armour shifting out of the cut (a dull pressure thump + plate scrape, no air snap)
+    phase(v = 1) { noise('bandpass', 900, 380, 1.2, 0.09, 0.24 * v, 0, false, true); click(3000, 0.1 * v); thump(110, 55, 0.08, 0.14 * v, 0.01); },
     // Air-dive touchdown: deep sub-bass punch + concrete crackle
-    slam(v)   { tone('sine', 110, 32, 0.65, 0.60 * v, 0, true); tone('sine', 62, 28, 0.5, 0.28 * v, 0.02, true); noise('lowpass', 2400, 110, 0.8, 0.5, 0.36 * v, 0, true, true); thump(240, 48, 0.3, 0.20 * v);
-                for (let i = 0; i < 6; i++) noise('bandpass', 2500 + Math.random() * 3200, 700, 3, 0.03, 0.14 * v, 0.04 + Math.random() * 0.26); },
-    // ---- guard
-    parry(v)  { noise('bandpass', 1200, 3800, 2.8, 0.1, 0.30 * v, 0, false, true); click(2400, 0.14 * v, 0.03); thump(120, 60, 0.08, 0.10 * v); },                                    // guard raised: air swish + latch
-    clang(v)  { const j = jitter(0.04);                                                                                   // perfect parry: sub impact 95 -> 28 Hz + 380 ms shimmering steel resonance
-                crack(0.28 * v); tone('sine', 95, 28, 0.45, 0.45 * v, 0, true); thump(170, 50, 0.1, 0.24 * v);
-                fm(1720 * j, 2.756, 2.0, 0.38, 0.11 * v, 0.003, true); fm(2650 * j, 1.52, 1.5, 0.34, 0.08 * v, 0.006, true); fm(3910 * j, 2.756, 1.1, 0.3, 0.05 * v, 0.009); fm(980 * j, 2.756, 1.6, 0.25, 0.06 * v, 0.003, true); },
-    block(v)  { crack(0.12 * v); thump(150, 48, 0.1, 0.24 * v); fm(900 * jitter(0.06), 2.756, 1.4, 0.14, 0.07 * v, 0.004, true); noise('bandpass', 2400, 1200, 1.2, 0.08, 0.10 * v); },   // duller block
-    hurt(v)   { thump(125, 40, 0.2, 0.34 * v); noise('lowpass', 1400, 200, 0.7, 0.2, 0.2 * v, 0, true, true); crack(0.08 * v); },                                                    // you got hit
-    ko(v)     { tone('sine', 110, 28, 0.6, 0.45 * v, 0, true); noise('lowpass', 3000, 160, 0.8, 0.5, 0.26 * v, 0, true, true); crack(0.2 * v); fm(1500, 2.756, 1.8, 0.4, 0.07 * v, 0.02, true); }
+    slam(v)   { tone('sine', 110, 32, 0.4, 0.6 * v, 0, true); tone('sine', 62, 28, 0.32, 0.28 * v, 0.02, true); noise('lowpass', 2400, 110, 0.8, 0.28, 0.36 * v, 0, true, true); thump(240, 48, 0.2, 0.2 * v);
+                for (let i = 0; i < 6; i++) noise('bandpass', 2500 + Math.random() * 3200, 700, 3, 0.03, 0.14 * v, 0.04 + Math.random() * 0.2); },
+    // ---- guard (dry and short)
+    parry(v)  { click(1800, 0.2 * v); thump(120, 60, 0.08, 0.14 * v); noise('bandpass', 1200, 600, 2, 0.05, 0.14 * v, 0.01, false, true); },                          // guard raised: dry plate latch
+    clang(v)  { const j = jitter(0.04);                                                                                  // perfect parry: heavy iron-on-plate clang + sub-chest thud, ~110 ms
+                crack(0.3 * v); tone('sine', 135, 32, 0.1, 0.5 * v, 0, true); thump(170, 50, 0.08, 0.24 * v);
+                fm(1720 * j, 2.756, 1.8, 0.11, 0.12 * v, 0.003, true); fm(2650 * j, 1.52, 1.4, 0.09, 0.08 * v, 0.006, true); fm(980 * j, 2.756, 1.5, 0.1, 0.07 * v, 0.003, true); },
+    block(v)  { crack(0.14 * v); tone('sine', 135, 32, 0.08, 0.34 * v, 0, true); thump(150, 48, 0.07, 0.18 * v); fm(900 * jitter(0.06), 2.756, 1.2, 0.07, 0.08 * v, 0.004, true); },   // duller block
+    hurt(v)   { tone('sine', 125, 34, 0.1, 0.36 * v, 0, true); noise('lowpass', 1400, 200, 0.7, 0.09, 0.2 * v, 0, true, true); crack(0.1 * v); },                    // you got hit
+    ko(v)     { tone('sine', 105, 28, 0.28, 0.5 * v, 0, true); noise('lowpass', 3000, 160, 0.8, 0.2, 0.26 * v, 0, true, true); crack(0.2 * v); fm(1500, 2.756, 1.6, 0.14, 0.07 * v, 0.02, true); }
   };
   function play(name, vol = 1, arg) { if (live() && SFX[name]) SFX[name](Math.max(0.05, Math.min(1, vol)), arg); }   // arg: optional extra (the blade pitch for 'slash')
 
-  // per-frame loops. speed in old units / s, `sliding` = grounded slide. Wind starts at 450 and is full at 850 units / s; hiss follows the slide speed.
-  function setMotion(speed, sliding) {
+  // per-frame loops + footsteps. speed in old units / s, `sliding` = grounded slide, `grounded` = standing on the floor, dt = frame seconds.
+  // Wind starts at 450 and is full at 850 units / s; the scrape follows the slide speed. Footsteps (stepTimer) pace themselves with the ground speed: ~0.44 s apart at a crawl, ~0.25 s at a full run.
+  function setMotion(speed, sliding, grounded = false, dt = 0) {
     if (!ac || !windG) return;
     const now = ac.currentTime, on = live();
     const w = on ? Math.pow(Math.max(0, Math.min(1, (speed - 450) / 400)), 1.3) : 0;
     windG.gain.setTargetAtTime(w * 0.16, now, 0.08); windF.frequency.setTargetAtTime(350 + 1700 * w, now, 0.1);
     const h = on && sliding ? Math.max(0.15, Math.min(1, speed / 700)) : 0;
     hissG.gain.setTargetAtTime(h * 0.12, now, 0.05); hissF.frequency.setTargetAtTime(2200 + 1800 * h, now, 0.08);
+    if (!(on && grounded && !sliding && speed > 90)) { stepTimer = Math.min(stepTimer, 0.08); return; }   // (the first stride lands quickly after you start running)
+    stepTimer -= dt;
+    if (stepTimer <= 0) {
+      const f = Math.max(0, Math.min(1, (speed - 90) / 220));
+      stepTimer = 0.44 - 0.19 * f;
+      bootStep(0.45 + 0.45 * f);
+    }
   }
   return { play, setMotion };
 }
@@ -224,10 +269,11 @@ async function boot() {
                play: $('playBtn'), msg: $('overlayMsg'),
                hpBox: $('hpBox'), hpNum: $('hpNum'), koNum: $('koNum'), hpFill: $('hpFill'), hpGhost: $('hpGhost'), slashFill: $('slashFill'),
                hit: $('hitmarker'), hurt: $('hurt'), feed: $('killFeed'),
-               fxSpeed: $('speedLines'), fxEdge: $('edgeFlash'), floaters: $('floaters'), combo: $('combo') };
+               fxSpeed: $('speedLines'), fxEdge: $('edgeFlash'), floaters: $('floaters'), combo: $('combo'), impact: $('impactFlash') };
   let toastT = 0;
   let fovPunchT = 0, fovPunchApplied = 0, surge = 0, comboT = 0, comboHits = 0, comboDmg = 0;   // clash FX: FOV punch (s left / degrees currently added), speed-line surge, combo tracker
   let hitStopT = 0, shakeAmp = 0, dodgeFlashT = 0, xhairFlashing = false, flashDur = JUICE.dodgeFlash, flashCol = '#bff6ff', flashGlow = '#00e5ff', flashGlow2 = '#7fe9ff';   // Slice M1: hit-stop freeze (s), camera shake impulse (m), crosshair dodge flash (s)
+  let swingP = -1;                                                  // YOUR swing progress this frame (-1 = not swinging): drives the camera roll + forward kick
   const toast = (msg, t = 1.6) => { el.toast.textContent = msg; toastT = t; };
   const hint = document.createElement('div');               // controls hint (bottom left); index.html is not touched
   hint.textContent = 'LMB Slash (sliding: Uppercut | falling: Slam) | RMB Parry | E Grapple | Q/F Dodge | B Bot';
@@ -551,6 +597,12 @@ async function boot() {
     el.hurt.classList.remove('show'); void el.hurt.offsetWidth; el.hurt.classList.add('show');
     el.hpBox.classList.remove('hit'); void el.hpBox.offsetWidth; el.hpBox.classList.add('hit');
   }
+  // 2-frame ufotable impact cut (#impactFlash, JUICE.impactFlash s): hard white, then crushed black. Heavy hits, perfect parries and KOs only.
+  function flashImpact() {
+    const f = el.impact; if (!f) return;
+    f.style.animationDuration = JUICE.impactFlash + 's';
+    f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
+  }
   function addFeed(k) {
     const row = document.createElement('div');
     row.className = 'kf' + (k.killerId === myId || k.victimId === myId ? ' me' : '') + (k.cause === 'void' ? ' void' : '');
@@ -590,9 +642,10 @@ async function boot() {
     if (attackerId === myId) {
       popHitmarker(kill); audio.play(snd, power);
       if (kill || damage >= JUICE.heavyDmg) { hitStopT = JUICE.hitStop; shakeAmp = Math.max(shakeAmp, kill ? JUICE.shakeKO : JUICE.shakeHeavy); }   // impact juice: freeze, then shake
+      else { hitStopT = Math.max(hitStopT, JUICE.lightHitStop); shakeAmp = Math.max(shakeAmp, JUICE.shakeLight); }                             // normal hit: a 22 ms micro hit-stop + a light shake = tactile bite
     }
     else if (targetId !== myId) { const r = remotes.get(targetId); audio.play(snd, (r ? soundVol(r.cur) : 0.3) * power); }
-    impactFx(attackerId, targetId, damage, knockVec, kill);          // sparks along the knockback, shock ring, hull pulse, edge flash, FOV punch, damage number + combo
+    impactFx(attackerId, targetId, damage, knockVec, kill);          // sparks along the knockback, shock ring, hull pulse + recoil, edge flash, FOV punch, impact flash, damage number + combo
   });
   // ---- Slice M2: the server's verdicts on a slash that met a Phase-Dodge / a guard -------------------------------------------------
   socket.on('dodged', ({ attackerId, targetId }) => {      // the slash passed through the target's i-frames: no damage, no knockback
@@ -614,14 +667,14 @@ async function boot() {
     audio.play(perfect ? 'clang' : 'block', vol);
     if (point) {                                                     // clash visuals at the exact contact point
       if (perfect) {                                                 // PERFECT parry: 360 degree cyan + gold burst and a big shock ring
-        view.spawnSparks(point, null, 0x00f5d4, 18, 'sphere'); view.spawnSparks(point, null, 0xffd24a, 14, 'sphere');
+        view.spawnSparks(point, null, 0x00f5d4, 24, 'sphere'); view.spawnSparks(point, null, 0xffd24a, 20, 'sphere');
         view.spawnClashWave(point, 0xffe38a, 1.6);
       } else {                                                       // regular block: a short blue spray and a small ring
-        view.spawnSparks(point, null, 0x4d8dff, 8, 'sphere'); view.spawnClashWave(point, 0x4d8dff, 0.8);
+        view.spawnSparks(point, null, 0x4d8dff, 10, 'sphere'); view.spawnClashWave(point, 0x4d8dff, 0.8);
       }
     }
     if (!perfect) { if (meDef) toast('BLOCKED', 0.7); return; }
-    if (mine) { hitStopT = Math.max(hitStopT, PARRY.hitStop); shakeAmp = Math.max(shakeAmp, PARRY.shakePerfect); punchFov(); flashEdge('cyan', 'ltrb'); }
+    if (mine) { hitStopT = Math.max(hitStopT, PARRY.hitStop); shakeAmp = Math.max(shakeAmp, PARRY.shakePerfect); punchFov(); flashEdge('cyan', 'ltrb'); flashImpact(); }
     if (meDef) {                                            // counter window: dash and grapple are ready again at once
       me.dashCd = 0; me.grappleCd = 0;
       toast('PARRIED!', 1.0); startFlare('#fff3a0', '#00f5d4', '#7fffe9');
@@ -636,7 +689,8 @@ async function boot() {
     if (!joined) return;
     view.spawnShockwave(x, y, z, m(MELEE.diveRadius), 0.3);
     const gl = bladeGlow(attackerId);
-    view.spawnSparks({ x, y: y + 0.08, z }, null, gl, 26, 'ground');           // radial ground spray
+    view.spawnSparks({ x, y: y + 0.08, z }, null, gl, 30, 'ground');           // radial ground spray
+    view.spawnDust({ x, y, z }, 12);                                            // plus a heavy dust / ember puff
     view.spawnClashWave({ x, y: y + 0.35, z }, gl, 1.9);
     const mine = attackerId === myId, f = feetPos(pv), near = mine ? 1 : Math.max(0, 1 - Math.hypot(x - f.x, z - f.z) / 25);
     audio.play('slam', mine ? 1 : Math.max(0.1, near));
@@ -664,7 +718,7 @@ async function boot() {
   const bladeGlow = (id) => (id === myId ? cos.glow : ((remotes.get(id) || {}).glow ?? 0xffffff));      // the attacker's blade energy colour
   const bodyPos = (id) => { if (id === myId) { const f = feetPos(pv); return { x: f.x, y: f.y, z: f.z }; } const r = remotes.get(id); return r ? r.cur : null; };
   const bladePitch = (k) => (k === 'cleaver' ? 0.82 : k === 'fang' ? 1.22 : 1);                       // Heavy Cleaver deeper, Twin Fang higher
-  function playSwing(type, vol, blade) {                    // the move-specific swing sound: horizontal slash / slide uppercut / air-dive whistle
+  function playSwing(type, vol, blade) {                    // the move-specific swing sound: horizontal slash / slide uppercut / air-dive rush
     if (type === 'uppercut') audio.play('uppercut', vol);
     else if (type === 'slam') audio.play('dive', vol);
     else audio.play('slash', vol, bladePitch(blade));
@@ -735,12 +789,14 @@ async function boot() {
     const c = contactPoint(attackerId, targetId);
     if (c) {
       const l = Math.hypot(kv.x, kv.y, kv.z) || 1;
-      view.spawnSparks(c, { x: kv.x / l, y: kv.y / l, z: kv.z / l }, gl, 8 + Math.round(power * 12) + (kill ? 6 : 0));   // spray along the knockback direction, in the blade's glow colour
+      view.spawnSparks(c, { x: kv.x / l, y: kv.y / l, z: kv.z / l }, gl, 12 + Math.round(power * 18) + (kill ? 8 : 0));   // a dense, hot spray along the knockback direction, in the blade's glow colour
       view.spawnClashWave(c, gl, 0.7 + power * 0.9 + (kill ? 0.5 : 0));
     }
     const tp = targetId === myId ? localPuppet : (remotes.get(targetId) || {}).puppet;
-    if (tp) tp.flashHit(kill || heavy ? 0xff2a3a : 0xffffff);                    // the struck hull pulses crimson (heavy) or white
-    if ((attackerId === myId || targetId === myId) && heavy) punchFov();
+    if (tp) tp.flashHit(kill || heavy ? 0xff2a3a : 0xffffff, kv.x, kv.z);        // the struck hull pulses crimson (heavy) or white and snaps back along the knockback for 120 ms
+    const mineHit = attackerId === myId || targetId === myId;
+    if (mineHit && heavy) punchFov();
+    if (mineHit && (heavy || kill)) flashImpact();                               // 2-frame white -> black cut on heavy hits and KOs
     if (heavy || kill) {
       if (targetId === myId) flashEdge('gold', sidesToward(bodyPos(attackerId)));   // heavy hit / KO against you: gold flash on the side it came from
       else if (attackerId === myId) flashEdge('gold', 'ltrb');
@@ -905,6 +961,10 @@ async function boot() {
       else audio.play(e);
       if (e === 'dash' || e === 'parry') instantNet = true;                    // send defensive i-frame / parry rising edge immediately (zero 33 ms tick wait)
       if (e === 'dash' && localPuppet) localPuppet.flash(0.35);                // a pulse on the pod marks the i-frames
+      if (e === 'jump' || e === 'airjump' || e === 'kick' || e === 'dash') {   // dust / ember puff at the push-off (a wall-kick puffs at the wall, at torso height)
+        const f = feetPos(pv);
+        view.spawnDust({ x: f.x, y: e === 'kick' ? f.y + 0.9 : f.y, z: f.z }, e === 'jump' ? 5 : e === 'airjump' ? 4 : e === 'kick' ? 7 : 6);
+      }
     }
     if (instantNet) sendState();
     if (me.slashEvt) {                                      // the swing started: ask the server to judge it (it owns cooldown, cone, reach, damage)
@@ -915,7 +975,14 @@ async function boot() {
       me.slamLanded = false;
       if (socket.connected) { const f = feetPos(pv); socket.emit('slam', { x: r3(f.x), y: r3(f.y), z: r3(f.z) }); }
     }
-    if (!down && !wasOnGround && pv.player.grounded && me.vy < 0) triggerLandDip(rig, me.vy);   // me.vy is still the touchdown speed here
+    if (!down && !wasOnGround && pv.player.grounded && me.vy < 0) {          // me.vy is still the touchdown speed here
+      triggerLandDip(rig, me.vy);
+      const fall = -me.vy;                                                   // m / s
+      if (fall > 2) {                                                        // landing: a concrete slam scaled by the fall velocity + a dust puff
+        audio.play('land', clampN(fall / 16, 0.25, 1));
+        view.spawnDust(feetPos(pv), 3 + Math.round(clampN(fall / 16, 0, 1) * 8));
+      }
+    }
 
     stepWorld(ctx);
 
@@ -1016,6 +1083,7 @@ async function boot() {
 
     // your pod: the tumbling ragdoll while down (the same pod mesh, driven by the physics body), otherwise standing on the capsule, squashed to the collider height,
     // facing the slash direction during a swing (the blade sweep is interpolated between sim ticks with the accumulator `acc`)
+    swingP = -1;
     if (joined && localPuppet) {
       if (localRag) { syncRagdollMeshes(localRag, localPuppet.pod, localTorso); localPuppet.setMode('ragdoll'); localPuppet.setAttack(-1); localPuppet.setSpeed(0); localPuppet.setLean(0, 0); localPuppet.setGuard(0); }
       else if (awaiting) { localPuppet.setMode('hidden'); localPuppet.setAttack(-1); localPuppet.setSpeed(0); localPuppet.setLean(0, 0); localPuppet.setGuard(0); }
@@ -1025,7 +1093,8 @@ async function boot() {
         localPuppet.setFeet(f.x, f.y, f.z); localPuppet.setHeight(me.height);
         localYaw += angDiff(localYaw, swinging ? me.attackYaw : me.facing) * (1 - Math.exp(-(swinging ? 40 : 14) * dt));
         localPuppet.setYaw(localYaw);
-        localPuppet.setAttack(swinging ? Math.min(0.999, (MELEE.attackTime - me.attackT + acc) / MELEE.attackTime) : -1, me.attackType);
+        if (swinging) swingP = Math.min(0.999, (MELEE.attackTime - me.attackT + acc) / MELEE.attackTime);
+        localPuppet.setAttack(swinging ? swingP : -1, me.attackType);
         localPuppet.setGuard(me.parryT > 0 ? (me.parryElapsed <= PARRY.perfectWindow ? 2 : 1) : 0);
         localPuppet.setSpeed(Math.hypot(me.vx, me.vz) / SCALE);            // blade charge glow + speed trail follow your horizontal speed
         const L = me.dodgeT > 0 ? leanTarget(me.dashX, me.dashZ, true) : leanTarget(me.vx, me.vz, false);   // lean into the run, fully into a dodge
@@ -1052,7 +1121,14 @@ async function boot() {
       focus = feetPos(hv);
       if (!frozen) updateCamera(rig, view.camera, hv, focus, dt, m(CAM.pivot) * me.height / m(PUPPET.height), hSpeed, me.wallRunning ? me.wallSide : 0);
     }
-    // camera shake: a decaying random jolt added AFTER updateCamera (which rebuilds position + look every frame, so nothing accumulates)
+    // swing weight: while YOUR cleave is live (swingP >= SLASH.p0) the camera rolls along the sweep (+-JUICE.swingRoll, a left-pulling roll for the right -> left slash) and nudges forward by
+    // JUICE.swingKick; both peak through the cleave and settle through the recovery. Added AFTER updateCamera (which rebuilds position + look every frame, so nothing accumulates).
+    if (!frozen && swingP >= SLASH.p0 && (me.attackType === 'slash' || me.attackType === 'uppercut') && !localRag) {
+      const env = swingP < SLASH.p1 ? sstepN(SLASH.p0, SLASH.p0 + 0.1, swingP) : 1 - sstepN(SLASH.p1, 1, swingP);
+      view.camera.rotateZ(JUICE.swingRoll * env * (me.attackType === 'uppercut' ? 0.5 : 1));
+      view.camera.translateZ(-JUICE.swingKick * env);
+    }
+    // camera shake: a decaying random jolt added AFTER updateCamera
     if (!frozen) {
       if (shakeAmp > 0.0004) {
         const cam = view.camera, a = shakeAmp;
@@ -1068,7 +1144,7 @@ async function boot() {
       else if (hadPunch) view.camera.updateProjectionMatrix();
     }
     view.setFocus(focus);
-    audio.setMotion(hSpeed / SCALE, me.sliding && hv.player.grounded && !localRag);   // slide hiss + high-speed wind (loops follow the speed)
+    audio.setMotion(hSpeed / SCALE, me.sliding && hv.player.grounded && !localRag, joined && !awaiting && !tumbling && !localRag && hv.player.grounded, dt);   // slide scrape + high-speed wind loops, and boot footsteps paced by ground speed
     updateHud(dt, hSpeed);
     updateFx(dt, hSpeed / SCALE);
 

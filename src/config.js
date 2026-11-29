@@ -268,6 +268,12 @@ export const JUICE = {
   shakeHurt: 0.05,     // m: small shake when a hit sends YOUR pod tumbling
   shakeDecay: 16,      // 1 / s: exponential decay of the shake
   dodgeFlash: 0.35,    // s the crosshair flashes after a "DODGED!"
+  // Tengen-vs-Gyutaro pass (visual / feel only, client side):
+  lightHitStop: 0.022, // s: micro hit-stop on a normal landed hit (< heavyDmg) so every strike has bite
+  shakeLight: 0.025,   // m: camera shake impulse of a normal landed hit
+  impactFlash: 0.035,  // s: the 2-frame white -> black impact flash (#impactFlash) on heavy hits, perfect parries and KOs
+  swingRoll: 0.045,    // rad: camera roll pulled along the swing direction while YOUR cleave is active (settles during recovery)
+  swingKick: 0.07,     // m: tiny forward camera nudge on the same envelope
 };
 
 // ---- movement

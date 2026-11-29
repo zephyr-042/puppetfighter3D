@@ -5,43 +5,43 @@
 // direction. The pod is also the ragdoll: when the pod tumbles, physics/ragdoll.js drives this very same `pod` group (one rigid body, no limbs), so nothing ever shape-shifts.
 // LOADOUT COSMETICS (src/config.js LOADOUTS): every puppet is built from a `cosmetics` object { body, blade, trail, color, glow } (setCosmetics re-skins it in place):
 //   chassis  LAYERED GHOST-STYLE SHELLS on all three: a dark inner core (emissive energy tint) wrapped by SEPARATED outer armour plates floating ~0.035 m off it, so glowing seams show in every gap.
-//            monolith = "Hex Monolith": 1.8 m hex core + six heavy outer plates (one per face, glowing vertical channels at every corner), angled shoulder pauldrons, a stepped crown cap and a reinforced thruster plinth
-//            interceptor = "Aero Spindle": one smooth forward-tapered fuselage (two shell halves, ONE glowing collar seam), two swept razor fins angled down, pointed chevron nose visor, twin rear micro-thruster nozzles that flare with speed
-//            interceptor = "Aero Spindle": one smooth forward-tapered fuselage (two shell halves, ONE glowing collar seam), two swept razor fins angled down, pointed chevron nose visor, twin rear micro-thruster nozzles that flare with speed
-//   blade    katana = "Cyber Katana" (curved single edge, needle tip, slotted tsuba, glowing fuller) | cleaver = "Heavy Cleaver" (asymmetric buster blade: dark-titanium spine, diagonal buster tip,
-//   trail    aura = "Edge Surge": a translucent plasma SHEATH sculpted to each blade's own edge (katana: curved edge + tapered tip, cleaver: full front edge + diagonal buster tip, fang: one sheath around EACH prong); it ignites hilt -> tip and thickens outward as speed climbs 300 -> 760 (the blade mesh is NEVER scaled)
-//   trail    aura = "Edge Surge": a razor-thin plasma edge-flare along the FRONT cutting edge that ignites hilt -> tip and extends past the tip as speed climbs 300 -> 760 (the blade mesh is NEVER scaled)
-//            wings = "Thor Helmet Wings": winged temple crests at (+-0.36, 1.48, -0.05) swept up / back 28 deg; compact metal fins below 380 u/s, 3 layered plasma feathers fan out and grow 0.22 -> 0.85 m over 400 -> 760
-//            dual = "Dual-Blade Overdrive": a second plasma blade ignites out of a pommel emitter ring 0.36 m behind the grip, past a second hilt, so it never touches the first hilt / guard
-//   SWING TELEGRAPH: the first SLASH.p0 (40 % = 120 ms of the 0.30 s swing) is a visible PULLBACK: the blade cocks back / up (th = ARC_HALF + 0.32 * wind), its white-hot edge flares and a bright star-shaped GLINT flashes at the blade, then the 180 ms cleave sweeps forward
+//            monolith = "Hex Monolith" | interceptor = "Aero Spindle" | pod = "Vanguard Pod"
+//   blade    katana = "Cyber Katana" | cleaver = "Heavy Cleaver" | fang = "Twin Fang"
+//   trail    aura = "Edge Surge": a translucent plasma SHEATH sculpted to each blade's own edge; it ignites hilt -> tip and thickens outward as speed climbs 300 -> 760 (the blade mesh is NEVER scaled)
+//            wings = "Thor Helmet Wings": winged temple crests; compact metal fins below 380 u/s, 3 layered plasma feathers fan out and grow 0.22 -> 0.85 m over 400 -> 760
+//            dual = "Dual-Blade Overdrive": a second plasma blade ignites out of a pommel emitter ring 0.36 m behind the grip
+//   SWING TELEGRAPH: the first SLASH.p0 of the swing is a visible PULLBACK (blade cocks back / up, edge flares, star-shaped GLINT); then the cleave sweeps forward.
 //   color = armour tint, glow = energy colour (blade, core rings, trails)
+// TENGEN-VS-GYUTARO PASS (visual only; timing, hitboxes and physics are untouched):
+//   LOOK    dark twilight rooftop: deep indigo -> slate sky, cold moonlight, twilight mist, dark stone floor / slate architecture, ember-warm painted accents. Glowing blades, ember sparks and arcs pop against it.
+//   ARC     the slash crescent is a razor-thin TWO-TONE ribbon (incandescent white-hot cutting edge over a saturated glow / ember body that cools to crimson), additive on the dark scene.
+//   TIP     while the cleave is live (SLASH.p0 .. SLASH.p1) tiny ember sparks are shed straight off the sweeping blade tip (pooled, through the same 1-draw-call spark mesh).
+//   WEIGHT  the forward sweep is a WHIP-AND-STOP (double smoothstep: slow load, violent acceleration through the middle of the arc, hard stop), then the blade HOLDS at -ARC_HALF for
+//           SLASH.hold with a small shudder before gliding home, so it reads as heavy forged steel. The total swing time is unchanged (the hold eats into the recovery).
+//   RECOIL  puppet.flashHit(color, kx, kz) also snaps the pod back along the knockback (or backwards) for 120 ms (up to 0.3 rad about the feet).
+//   DUST    spawnDust(pos, count): ONE pooled InstancedMesh of 40 dust / ember puffs for landings, push-offs, wall-kicks and dashes.
 // Draw-call budget per puppet: pod 3-5 meshes + blade rig 3 (+1 flare, +5 dual) + wings 2 static + 6 feathers (only visible above 400 u/s). Chassis / blade geometry is merged per type and cached.
 // createPreviewRenderer(canvas, cosmetics) renders a live turntable puppet (the lobby preview) on its own canvas: it uses the SAME createPuppet, so it shows exactly these pods, blades and trails.
-// CLASH FX (createScene): spawnSparks(pos, dir, color, count, mode) = ONE pooled InstancedMesh of 48 glowing streaks (1 draw call, no shadows; fade by colour, shrink by scale),
-// spawnClashWave(pos, color, scale) = a pool of 6 billboard shock-ring + core-flash groups (0.22 s). puppet.flashHit(color) pulses the hull for 0.09 s. All of it is pooled: nothing allocates per hit.
-// LOOK: bright, crisp, sunlit architecture (Mirror's Edge / War Games daylight). ~85 % calm neutral limestone / slate / concrete, ~15 % runner-vision accents. A clear morning sky
-// gradient, bright horizon mist, balanced daylight (cool hemisphere fill + a warm-white sun high in the sky) and PROCEDURAL surface textures generated once at startup (warm
-// poured-concrete floor with expansion seams, brushed panel texture on every box / ramp). Runner-vision accents are PAINTED bands: crimson-terracotta strips on every wall-run panel,
-// saffron bands on the swing pillars, deep-amber chevrons on the saffron speed ramps. Ordinary matte standard materials, nothing emissive.
-// The only background geometry is a distant CITY SKYLINE: ONE InstancedMesh of ~48 towers in a 135-360 m ring (no shadows) that fades into the horizon mist, so the roof reads as
-// suspended over a real sunlit city.
+// CLASH FX (createScene): spawnSparks(pos, dir, color, count, mode) = ONE pooled InstancedMesh of 64 glowing streaks (1 draw call, no shadows; fade by colour, shrink by scale; modes cone / sphere / ground / ember),
+// spawnClashWave(pos, color, scale) = a pool of 6 billboard shock-ring + core-flash groups (0.22 s), spawnDust(pos, count). puppet.flashHit(color) pulses the hull for 0.09 s. All of it is pooled: nothing allocates per hit.
 // Meshes are built from the same map data and helpers (game/maps.js) as the physics colliders, so they always match.
 // Accent bands are collected into a handful of InstancedMesh batches (one draw call per colour / shape, no shadows) to keep District at 60+ FPS.
-// The slash trail and the dive-slam shockwave use NORMAL blending (additive washes out on the bright floor); the speed trails and guard barrier stay additive.
+// The distant CITY SKYLINE is ONE InstancedMesh of ~48 dark towers in a 135-360 m ring (no shadows) that fades into the twilight mist.
+// The dive-slam shockwave stays NORMAL blended; the speed trails, guard barrier and the slash arc are additive (they glow on the dark roof).
 // Loads after: config.js, game/maps.js
 
 import * as THREE from 'three';
 import { m, PUPPET, CAM, MAP, JUICE, LOADOUTS, sanitizeCosmetics } from '../config.js';
 import DISTRICT_MAP, { PALETTE, floorSlabs, rampSpan, boxSpan } from '../game/maps.js';
 
-// ---- look tuning (everything the daylight mood depends on lives here) --------------------------------------------------------
-const TRIM_COLOR = 0xb4aea4, TILE_M = 5, PANEL_M = 2.5;                    // light steel coping trim; floor grid tile (metres); panel texture tile on boxes / ramps (metres)
-const SKY_STOPS = [[0, '#4b92db'], [0.5, '#9ecfff'], [1, '#e8f3fc']];      // zenith blue -> mid-sky -> pale horizon mist (screen space, top -> bottom)
-const FOG = { color: 0xdbeaf7, near: 130, far: 420 };                       // bright morning horizon mist (metres): the roof (<= ~135 m end to end) stays crisp, the skyline fades into it
-const SUN = { color: 0xfffdf7, intensity: 1.65, offset: [34, 70, 24] };     // warm-white sun, ~60 degrees up: short, crisp shadows
-const HEMI = { sky: 0xf4f9ff, ground: 0x8d99a6, intensity: 1.85 };          // cool daylight fill: shadowed faces stay clean and readable
+// ---- look tuning (everything the twilight mood depends on lives here) --------------------------------------------------------
+const TRIM_COLOR = 0x5b6577, TILE_M = 5, PANEL_M = 2.5;                    // cool dark steel coping trim; floor grid tile (metres); panel texture tile on boxes / ramps (metres)
+const SKY_STOPS = [[0, '#090e1a'], [0.5, '#162238'], [1, '#2a3750']];      // deep indigo zenith -> mid-sky -> misty slate horizon (screen space, top -> bottom)
+const FOG = { color: 0x1e293b, near: 140, far: 440 };                       // twilight horizon mist (metres): the roof stays crisp, the skyline melts into it
+const SUN = { color: 0xdbeafe, intensity: 1.75, offset: [34, 70, 24] };     // crisp cool moonlight, high in the sky: short, hard shadows
+const HEMI = { sky: 0x64748b, ground: 0x1e293b, intensity: 1.35 };          // balanced cool fill: shadowed faces stay readable, but the roof stays dark
 const EXPOSURE = 0.9;                                                       // used only with the neutral tone mapper (hue-preserving highlight roll-off); see createScene
-const PAINT = { white: 0xf8fafc, crimson: 0xe04f3e, gold: 0xf59e0b, chev: 0xb45309 };   // painted accents: crimson-terracotta runner-vision strips, saffron bands, deep-amber chevrons (read on the saffron ramps)
+const PAINT = { white: 0xf8fafc, crimson: 0xe04f3e, gold: 0xf59e0b, chev: 0xb45309 };   // painted accents: crimson-terracotta strips, saffron bands, deep-amber chevrons (they get a faint ember emissive at night)
 const SKYLINE = { count: 48, rMin: 135, rMax: 360, baseY: -140, topNear: -25, topFar: 150, wMin: 14, wMax: 40 };   // metres: ring of towers; the base sits far below the roof, tops climb with distance
 const STRIP_PROUD = 0.06;                                                   // band thickness along the face normal (half of it stands proud of the surface)
 
@@ -63,24 +63,24 @@ const surface = (c) => SURFACE.get(c) || [0.85, 0.10];
 // ---- procedural textures: drawn once, zero external image assets -----------------------------------------------------------
 const makeRnd = (seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;     // tiny deterministic PRNG: same look every load
 
-// Poured architectural concrete: warm light grey (#d6d2ca), fine surface grain, crisp expansion seams on the tile border (and a faint half-tile guide).
+// Dark poured stone: cool slate grey (#6b7382), fine surface grain, crisp expansion seams on the tile border (and a faint half-tile guide).
 function makeFloorTexture() {
   const S = 256, rnd = makeRnd(1337);
   const cv = document.createElement('canvas'); cv.width = cv.height = S;
   const g = cv.getContext('2d');
-  g.fillStyle = '#d6d2ca'; g.fillRect(0, 0, S, S);
+  g.fillStyle = '#6b7382'; g.fillRect(0, 0, S, S);
   for (let i = 0; i < 2600; i++) {                                                           // grain: tiny light / dark speckles
-    const x = rnd() * S, y = rnd() * S, a = 0.03 + rnd() * 0.05;
-    g.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,' + a.toFixed(3) + ')' : 'rgba(128,120,108,' + a.toFixed(3) + ')';
+    const x = rnd() * S, y = rnd() * S, a = 0.03 + rnd() * 0.06;
+    g.fillStyle = rnd() < 0.5 ? 'rgba(200,212,230,' + a.toFixed(3) + ')' : 'rgba(20,26,38,' + (a * 1.4).toFixed(3) + ')';
     g.fillRect(x, y, 1 + (rnd() < 0.2 ? 1 : 0), 1);
   }
   for (let i = 0; i < 40; i++) {                                                             // a few soft trowel marks
     const x = rnd() * S, y = rnd() * S, r = 14 + rnd() * 34;
-    g.fillStyle = 'rgba(255,255,255,0.025)'; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill();
+    g.fillStyle = 'rgba(200,212,230,0.025)'; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill();
   }
-  g.fillStyle = 'rgba(160,153,141,0.35)'; g.fillRect(0, S / 2, S, 1); g.fillRect(S / 2, 0, 1, S);   // faint half-tile guide
-  g.fillStyle = '#a39c90'; g.fillRect(0, 0, S, 2); g.fillRect(0, 0, 2, S);                   // expansion seam on the tile border
-  g.fillStyle = 'rgba(255,255,255,0.45)'; g.fillRect(0, 2, S, 1); g.fillRect(2, 0, 1, S);    // lit edge just inside the seam
+  g.fillStyle = 'rgba(30,36,50,0.35)'; g.fillRect(0, S / 2, S, 1); g.fillRect(S / 2, 0, 1, S);   // faint half-tile guide
+  g.fillStyle = '#2b323f'; g.fillRect(0, 0, S, 2); g.fillRect(0, 0, 2, S);                   // expansion seam on the tile border
+  g.fillStyle = 'rgba(190,205,230,0.16)'; g.fillRect(0, 2, S, 1); g.fillRect(2, 0, 1, S);    // lit edge just inside the seam
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
@@ -149,13 +149,15 @@ export function buildRampGeometry(r) {
 
 // ---- puppets ---------------------------------------------------------------------------------------------------------------
 // ONE armoured pod per player. Geometry (chassis + blade silhouettes) is cached per type and shared; each puppet owns its materials: satin-dark armour tinted with the armour colour,
-// an emissive "energy core" in the glow colour (rings / slits / visor), the glowing blade, its white-hot edge, dark-titanium blade hardware, and the additive speed trails + the normal-blended slash trail.
+// an emissive "energy core" in the glow colour (rings / slits / visor), the glowing blade, its white-hot edge, dark-titanium blade hardware, and the additive speed trails + the additive slash arc.
 // Hierarchy:  pod (origin = pod CENTRE; position / quaternion driven by setFeet + setYaw, or by ragdoll.js while tumbling)
 //               └ mount (origin = FEET: y = -height / 2)  ├ body, chest ring, visor, slits, detail armour + glow (squashed with the body)   ├ bladeRig (hilt / guard hardware + blade + edge + edge flare + dual tail)
 //                                                          ├ thruster flares   ├ helmet-wing crests + feathers   └ trail crescent
 // Pod-local axes: +Z = the way the pod faces, -X = its right side. The Vanguard Pod and the Monolith are rotation-symmetric; the Aero Spindle has a nose (+Z) and fins; the blade shows the facing.
 const ARMOR_DARKEN = 0.06, INNER_EMISSIVE = 1.15, CORE_EMISSIVE = 1.35, BLADE_EMISSIVE = 2.2, FLASH_TIME = 0.18, HIT_PULSE_TIME = 0.09;
+const RECOIL_TIME = 0.12, RECOIL_ANG = 0.3;                              // flashHit knockback recoil: 120 ms, up to 0.3 rad tilt about the feet
 const DARK_STEEL = new THREE.Color(0x10141b), WHITE = new THREE.Color(0xffffff), Y_AXIS = new THREE.Vector3(0, 1, 0);
+const EMBER_HOT = new THREE.Color(0xffa040), CRIMSON = new THREE.Color(0xff2a1a);
 
 // Floating energy blade (metres, mount / feet space). The hilt hovers at `pivot` = off the RIGHT side (x -0.55), shoulder height (y 1.05), slightly forward (z 0.2).
 // Idle: tilted up and a little outward, with a slow bob. Slash: the hilt orbits the pod's vertical axis (radius = hypot(pivot.x, pivot.z)) through a 140 degree
@@ -169,8 +171,9 @@ const BLADE_STYLES = {                                                   // per-
 };
 const ORBIT_R = Math.hypot(BLADE.pivot[0], BLADE.pivot[2]);
 const ARC_HALF = THREE.MathUtils.degToRad(70);                           // 2 x 70 = the 140 degree slash arc
-// slash timeline over attackP in 0..1 (attackP = 1 - attackT / MELEE.attackTime, attackTime 0.30 s): p0 = end of the 120 ms PULLBACK windup (the telegraph), p0 -> p1 = the cleave sweep, then recovery
-const SLASH = { p0: 0.52, p1: 0.85, trailSegs: 28, trailMax: 1.1, trailMin: 0.1, trailTail: 0.7, trailFade: 0.25 };
+// slash timeline over attackP in 0..1 (attackP = 1 - attackT / MELEE.attackTime): 0 -> p0 = the PULLBACK windup (the telegraph), p0 -> p1 = the whip-and-stop cleave sweep,
+// p1 -> p1 + hold = the heavy follow-through HOLD at -ARC_HALF, then the glide home (done at p = 1). The trail keeps its own fade-out past the end of the sweep.
+export const SLASH = { p0: 0.52, p1: 0.85, hold: 0.07, trailSegs: 28, trailMax: 0.8, trailMin: 0.04, trailTail: 0.6, trailFade: 0.25 };
 
 // guard stance (Slice M2): the blade hovers across the FRONT of the pod, pointing along pod-local +X; the energy barrier is a curved shield panel in front
 const GUARD = { x: -0.7, y: 1.05, z: 0.62, yaw: Math.PI / 2, arc: Math.PI * 0.85, r: 0.95, h: 1.55, blue: new THREE.Color(0x4d8dff), cyan: new THREE.Color(0x00f5d4), ease: 18, colEase: 28 };
@@ -183,11 +186,14 @@ const FLARE_EXT = 0.3;                                                      // m
 const SHEATH = { off: 0.01, offGain: 0.075, th: 0.032, thGain: 0.028, inset: 0.014, step: 0.06 };   // Edge Surge sheath (metres): outward thickness / lateral half-thickness at charge 0 and the extra at full charge
 const TAIL_Z = -0.62;                                                       // Dual Overdrive: the second blade's origin (behind the grip, past pommel + emitter ring + second hilt)
 const TITANIUM = 0x343a46;
+const TIP_SPARK_DT = 0.014;                                                 // s between ember sparks shed off the sweeping blade tip
 
-const _yawQ = new THREE.Quaternion(), _tiltQ = new THREE.Quaternion(), _axis = new THREE.Vector3(), _up = new THREE.Vector3();
+const _yawQ = new THREE.Quaternion(), _tiltQ = new THREE.Quaternion(), _recQ = new THREE.Quaternion(), _axis = new THREE.Vector3(), _up = new THREE.Vector3();
 const _f = new THREE.Vector3(), _w = new THREE.Vector3(), _n = new THREE.Vector3(), _m4 = new THREE.Matrix4();
+const _tip = new THREE.Vector3(), _sd = { x: 0, y: 1, z: 0 };
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const whip = (x) => { const s = x * x * (3 - 2 * x); return s * s * (3 - 2 * s); };   // double smoothstep: slow load, violent acceleration through the middle, hard stop
 
 // ---- hard-surface geometry helpers ------------------------------------------------------------------------------------------
 const poly = (pts) => { const s = new THREE.Shape(); pts.forEach((p, i) => (i ? s.lineTo(p[0], p[1]) : s.moveTo(p[0], p[1]))); s.closePath(); return s; };
@@ -542,17 +548,23 @@ function getWings() {
   return (wingGeo = { feather, base: mergeGeos(arm), trim: mergeGeos(trim) });
 }
 
-// Crescent slash trail: one flat ribbon in the horizontal plane, tapering to points at both ends. The vertex colours carry the glow colour and a per-vertex
-// ALPHA that update() rewrites while a swing runs, so the crescent is "drawn" behind the blade and fades out. Outer edge bright, inner edge soft. `out` = outer radius (hilt orbit + blade length).
-function makeTrail(color, out) {
-  const n = SLASH.trailSegs, pos = new Float32Array((n + 1) * 2 * 3), col = new Float32Array((n + 1) * 2 * 4), idx = [];
+// Slash arc: ONE flat TWO-TONE ribbon in the horizontal plane, tapering to points at both ends. Four vertices across each section (outer -> inner):
+//   0 the incandescent white-hot cutting edge | 1 the same, a hair inside | 2 the saturated glow body | 3 the cooled ember / crimson tail that dissolves into nothing.
+// The vertex colours hold the tones; the per-vertex ALPHA is rewritten by update() while a swing runs, so the arc is "drawn" behind the blade and fades out.
+// `out` = outer radius (hilt orbit + blade length). Additive blending (set on the material) makes the white edge burn through on the dark roof.
+function makeTrail(hotCol, bodyCol, tailCol, out) {
+  const n = SLASH.trailSegs, V = 4, pos = new Float32Array((n + 1) * V * 3), col = new Float32Array((n + 1) * V * 4), idx = [];
+  const tones = [hotCol, hotCol, bodyCol, tailCol], off = [0, 0.1, 0.38, 1];
   for (let i = 0; i <= n; i++) {
     const u = i / n, th = ARC_HALF - 2 * ARC_HALF * u;                    // u = 0 right end of the arc, u = 1 left end (the blade sweeps right -> left)
     const w = SLASH.trailMin + (SLASH.trailMax - SLASH.trailMin) * Math.pow(Math.sin(Math.PI * u), 0.8);
-    const sx = -Math.sin(th), sz = Math.cos(th), ro = out, ri = ro - w;
-    pos.set([sx * ro, 0, sz * ro, sx * ri, 0, sz * ri], i * 6);
-    for (let k = 0; k < 2; k++) col.set([color.r, color.g, color.b, 0], (i * 2 + k) * 4);
-    if (i < n) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    const sx = -Math.sin(th), sz = Math.cos(th);
+    for (let k = 0; k < V; k++) {
+      const r = out - w * off[k], c = tones[k];
+      pos.set([sx * r, 0, sz * r], (i * V + k) * 3);
+      col.set([c.r, c.g, c.b, 0], (i * V + k) * 4);
+    }
+    if (i < n) for (let k = 0; k < V - 1; k++) { const a = i * V + k, b = a + V; idx.push(a, a + 1, b, a + 1, b + 1, b); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -567,8 +579,9 @@ function makeTrail(color, out) {
 //   setSpeed(units / s)  horizontal speed -> blade charge glow + speed trail;   setLean(x, z)  target lean (world-space, |l| <= JUICE.tiltMax rad, the pod leans toward +l, pivoting about its FEET, eased)
 //   setMode('pod' | 'ragdoll' | 'hidden')                              - 'ragdoll': ragdoll.js drives `pod` (syncRagdollMeshes(rag, puppet.pod, out)); setFeet / setYaw are then not called
 //   setGuard(0 | 1 | 2)  parry guard: 0 = down, 1 = regular block (soft blue barrier), 2 = PERFECT parry window (bright cyan); the blade snaps horizontally in front of the pod
-//   flashHit(color)  0.09 s hull pulse when struck / parried (white by default, crimson for heavy hits)
+//   flashHit(color, kx?, kz?)  0.09 s hull pulse when struck / parried (white by default, crimson for heavy hits) + a 120 ms knockback RECOIL: the pod snaps back along (kx, kz) (world dir), or backwards if omitted
 //   setAttack(p, type)  p in 0..1 = swing progress (1 - attackT / MELEE.attackTime), -1 = no swing; type 'uppercut' = the vertical, rolled low -> high sweep (Slice M3), anything else the horizontal slash;   flash(power)  hit flash;   update(dt)  called by view.update(dt)
+// `fxApi` (optional, createScene passes it): { spark(pos, dir, color, count, mode) } so the live cleave can shed ember sparks off the blade tip. The lobby preview passes none.
 // telegraph GLINT: three crossed 4-point stars (one mesh, readable from any angle), additive, drawn on top
 let glintGeo = null;
 function getGlintGeo() {
@@ -579,7 +592,7 @@ function getGlintGeo() {
   return glintGeo;
 }
 const EMPTY_GEO = new THREE.BufferGeometry();
-function createPuppet(scene, cosmetics) {
+function createPuppet(scene, cosmetics, fxApi) {
   const sg = getShared(), wg = getWings();
   const cos0 = sanitizeCosmetics(cosmetics), bp0 = getBody(cos0.body), bg0 = getBlade(cos0.blade);
   const total = m(PUPPET.height);
@@ -592,7 +605,8 @@ function createPuppet(scene, cosmetics) {
   const addMat = (vc) => new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: !!vc, transparent: true, opacity: vc === 'flare' ? 1 : 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false });
   const nozMat = addMat(), featherMat = addMat(true), flareMat = addMat('flare'), glintMat = addMat();
   glintMat.depthTest = false;
-  const trailMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide, toneMapped: false, fog: false });   // normal blending: reads in daylight
+  const trailMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false, fog: false });   // additive: the white-hot arc burns on the dark roof
+  const emberCol = new THREE.Color();                                      // the blade-tip spark colour (glow pushed toward fire), set by setCosmetics
 
   const pod = new THREE.Group(), mount = new THREE.Group();
   pod.add(mount);
@@ -659,7 +673,7 @@ function createPuppet(scene, cosmetics) {
   guardMesh.visible = false; guardMesh.frustumCulled = false; guardMesh.renderOrder = 3;
   mount.add(guardMesh);
 
-  const trail = new THREE.Mesh(makeTrail(new THREE.Color(1, 1, 1), ORBIT_R + BLADE_STYLES.katana.len), trailMat);
+  const trail = new THREE.Mesh(makeTrail(WHITE, WHITE, WHITE, ORBIT_R + BLADE_STYLES.katana.len), trailMat);
   let trailCol = trail.geometry.getAttribute('color');
   trail.visible = false; trail.frustumCulled = false; trail.renderOrder = 2;
   mount.add(trail);
@@ -672,16 +686,24 @@ function createPuppet(scene, cosmetics) {
   let cos = cos0, trailType = cos0.trail, chestF = bp0.chestF, visorF = bp0.visorF, nozzles = bp0.nozzles, flareData = null;
   const phase = Math.random() * 6.28;
   let hitT = 0, hitOn = false; const hitCol = new THREE.Color(1, 1, 1);   // flashHit: a 0.09 s hull pulse in `hitCol` (white / crimson)
-  // pod pose = lean * yaw, pivoting about the FEET: the centre sits curH / 2 up the leaned axis, so the soles stay planted while the top leans into the run
+  let recoilT = 0, recoilX = 0, recoilZ = 0;                                // flashHit: 120 ms knockback recoil (time left, world-space unit direction the top snaps toward)
+  let sparkAcc = 0, tipOn = false; const tipPrev = new THREE.Vector3();    // ember sparks shed off the sweeping blade tip
+  // pod pose = recoil * lean * yaw, pivoting about the FEET: the centre sits curH / 2 up the tilted axis, so the soles stay planted while the top leans into the run / snaps back from a hit
   function applyPose() {
     _yawQ.setFromAxisAngle(Y_AXIS, yaw);
     const a = Math.hypot(leanX, leanZ);
     if (a > 1e-4) {
       _axis.set(leanZ / a, 0, -leanX / a);                                 // up x lean-direction: a positive angle about it tips the top toward +lean
       _tiltQ.setFromAxisAngle(_axis, a);
-      pod.quaternion.multiplyQuaternions(_tiltQ, _yawQ);
-      _up.set(0, curH / 2, 0).applyQuaternion(_tiltQ);
-    } else { pod.quaternion.copy(_yawQ); _up.set(0, curH / 2, 0); }
+    } else _tiltQ.identity();
+    if (recoilT > 0) {
+      const e = recoilT / RECOIL_TIME;                                     // 1 at the hit (instant snap), easing to 0 over 120 ms
+      _axis.set(recoilZ, 0, -recoilX);
+      _recQ.setFromAxisAngle(_axis, RECOIL_ANG * e * e);
+      _tiltQ.premultiply(_recQ);
+    }
+    pod.quaternion.multiplyQuaternions(_tiltQ, _yawQ);
+    _up.set(0, curH / 2, 0).applyQuaternion(_tiltQ);
     pod.position.set(fx + _up.x, fy + _up.y, fz + _up.z);
   }
   const place = applyPose;
@@ -715,6 +737,7 @@ function createPuppet(scene, cosmetics) {
     edgeCol.copy(glow).lerp(WHITE, isDark ? 0.96 : 0.8); edgeMat.color.copy(edgeCol);
     featherMat.color.copy(glow).lerp(WHITE, isDark ? 0.75 : 0.3); nozMat.color.copy(glow).lerp(WHITE, isDark ? 0.75 : 0.45);
     glintMat.color.copy(glow).lerp(WHITE, 0.8);
+    emberCol.copy(glow).lerp(isDark ? WHITE : EMBER_HOT, isDark ? 0.8 : 0.4);
     const bp = getBody(cos.body), bg = getBlade(cos.blade);
     body.geometry = bp.geo; chest.geometry = bp.chest; visor.geometry = bp.visor;
     detailMesh.geometry = bp.detail || EMPTY_GEO; glowMesh.geometry = bp.glow || EMPTY_GEO; detailMesh.visible = glowMesh.visible = !!bp.detail;
@@ -726,7 +749,10 @@ function createPuppet(scene, cosmetics) {
     flare.geometry = flareData.geo;
     glintMesh.position.set(0, BLADE_STYLES[cos.blade].half * 0.6, BLADE_STYLES[cos.blade].len * 0.45);   // telegraph glint rides on the blade, just above the guard
     trail.geometry.dispose();
-    trail.geometry = makeTrail(glow.clone().lerp(WHITE, isDark ? 0.82 : 0.12), ORBIT_R + BLADE_STYLES[cos.blade].len);
+    const arcHot = glow.clone().lerp(WHITE, isDark ? 1 : 0.88);              // incandescent cutting edge
+    const arcBody = glow.clone().lerp(WHITE, isDark ? 0.7 : 0.1);            // saturated glow body (a dark glow falls back to near white so the arc never vanishes)
+    const arcTail = arcBody.clone().lerp(CRIMSON, 0.5);                      // cools to crimson at the inner edge
+    trail.geometry = makeTrail(arcHot, arcBody, arcTail, ORBIT_R + BLADE_STYLES[cos.blade].len);
     trailCol = trail.geometry.getAttribute('color');
     trailType = cos.trail;
     setHeight(curH);
@@ -760,6 +786,7 @@ function createPuppet(scene, cosmetics) {
       const f = flashT > 0 ? (flashT / FLASH_TIME) * flashPow : 0;
       armor.emissive.setScalar(f * 0.8); core.emissiveIntensity = CORE_EMISSIVE + f * 2.5; inner.emissiveIntensity = INNER_EMISSIVE + f * 1.2;
     }
+    if (recoilT > 0) recoilT = Math.max(0, recoilT - dt);                  // knockback recoil (applied in applyPose below)
     // speed charge: blade glow 0.6 -> 2.4 over chargeFrom -> chargeTo (the full-lethal-slash speed). Speed is smoothed so the glow breathes, never pops.
     spdS += (spdT - spdS) * (1 - Math.exp(-10 * dt));
     const charge = clamp01((spdS - JUICE.chargeFrom) / (JUICE.chargeTo - JUICE.chargeFrom));
@@ -816,13 +843,14 @@ function createPuppet(scene, cosmetics) {
     let upOn = 0, upPhi = 0, rollB = 0;                                       // Uppercut pose blend (0..1) / elevation angle / blade roll
     let th = ARC_HALF, yawB = BLADE.idleYaw + 0.04 * bob, pitchB = BLADE.idlePitch + 0.05 * bob, py = BLADE.pivot[1] + 0.035 * bob, stretch = 1, u = -1, fade = 0, glintK = 0;
     if (p >= 0 && p < 1) {
-      const wind = sstep(0, SLASH.p0, p), rec = sstep(SLASH.p1, 1, p), on = wind * (1 - rec);
+      const wind = sstep(0, SLASH.p0, p), rec = sstep(SLASH.p1 + SLASH.hold, 1, p), on = wind * (1 - rec);
       const x = Math.max(0, Math.min(1, (p - SLASH.p0) / (SLASH.p1 - SLASH.p0)));
-      u = p < SLASH.p0 ? 0 : p > SLASH.p1 ? 1 : 1 - Math.pow(1 - x, 3);   // sweep: fast start, settles at the end
-      // windup (p < p0 = the first 120 ms): COCK the blade back / up (th = ARC_HALF + 0.32 * wind); the cock eases out as the sweep starts, so there is no jump at the hit frame
+      u = p < SLASH.p0 ? 0 : p > SLASH.p1 ? 1 : whip(x);                   // WHIP-AND-STOP: slow load, violent acceleration through the middle of the arc, a hard stop at -ARC_HALF
+      // windup (p < p0): COCK the blade back / up (th = ARC_HALF + 0.32 * wind); the cock eases out as the sweep starts, so there is no jump at the hit frame
       const cock = p < SLASH.p0 ? wind : p <= SLASH.p1 ? 1 - u : 0;
       glintK = p < SLASH.p0 ? wind : clamp01(1 - (p - SLASH.p0) / 0.1);   // telegraph flash: builds through the pullback, peaks as the cleave starts, gone ~30 ms later
-      th = (p <= SLASH.p1 ? ARC_HALF - 2 * ARC_HALF * u : -ARC_HALF + 2 * ARC_HALF * rec) + 0.32 * cock;    // sweep right -> left, then glide back round the FRONT (never through the pod)
+      th = (p <= SLASH.p1 ? ARC_HALF - 2 * ARC_HALF * u : -ARC_HALF + 2 * ARC_HALF * rec) + 0.32 * cock;    // sweep right -> left, HOLD (rec = 0), then glide back round the FRONT (never through the pod)
+      if (p > SLASH.p1 && p < SLASH.p1 + SLASH.hold) th -= 0.03 * Math.sin(t * 70) * (1 - (p - SLASH.p1) / SLASH.hold);   // heavy follow-through: a small steel shudder while it holds
       yawB = yawB + (-th - yawB) * on;                                    // blade points radially outward while slashing
       pitchB = pitchB * (1 - on) - 0.25 * cock;
       py = BLADE.pivot[1] + (py - BLADE.pivot[1]) * (1 - on) + 0.1 * cock;
@@ -859,6 +887,21 @@ function createPuppet(scene, cosmetics) {
       glintMesh.visible = true; glintMat.opacity = Math.min(1, glintK * 1.1) * fk; glintMesh.scale.setScalar((0.16 + 0.42 * glintK) * fk); glintMesh.rotation.z = t * 5;
     } else glintMesh.visible = false;
 
+    // EMBER TIP SPARKS: while the cleave is live (p0 .. p1) shed tiny glowing embers straight off the sweeping blade tip, trailing behind its motion
+    if (fxApi && p >= SLASH.p0 && p <= SLASH.p1) {
+      bladeRig.updateWorldMatrix(true, false);
+      _tip.set(0, 0.05, BLADE_STYLES[cos.blade].len).applyMatrix4(bladeRig.matrixWorld);
+      if (tipOn) {
+        sparkAcc = Math.min(sparkAcc + dt, TIP_SPARK_DT * 3);
+        let dx = tipPrev.x - _tip.x, dy = tipPrev.y - _tip.y, dz = tipPrev.z - _tip.z;
+        const dl = Math.hypot(dx, dy, dz);
+        if (dl > 1e-4) { dx /= dl; dy /= dl; dz /= dl; } else { dx = dz = 0; dy = 1; }
+        _sd.x = dx; _sd.y = dy + 0.35; _sd.z = dz;
+        for (let n = 0; n < 2 && sparkAcc >= TIP_SPARK_DT; n++) { sparkAcc -= TIP_SPARK_DT; fxApi.spark(_tip, _sd, emberCol, 1, 'ember'); }
+      } else sparkAcc = 0;
+      tipPrev.copy(_tip); tipOn = true;
+    } else tipOn = false;
+
     // guard barrier: fades in with the guard, bright cyan during the perfect window, a soft pulsing blue after it
     if (guardA > 0.02) {
       guardMesh.visible = true;
@@ -868,18 +911,18 @@ function createPuppet(scene, cosmetics) {
       guardMesh.position.y = GUARD.y * k - 0.1 * k; guardMesh.scale.set(1, k, 1);
     } else guardMesh.visible = false;
 
-    // crescent trail: drawn behind the blade (u = how far the blade has swept), fading with distance and after the sweep ends
-    if (u >= 0 && p >= SLASH.p0 && fade > 0.001) {                 // (no crescent during the pullback)
+    // slash arc: drawn behind the blade (u = how far the blade has swept), fading with distance and after the sweep ends
+    if (u >= 0 && p >= SLASH.p0 && fade > 0.001) {                 // (no arc during the pullback)
       trail.visible = true; trail.position.y = BLADE.pivot[1] * k;
-      const upper = attackType === 'uppercut';                            // the crescent stands up in the YZ plane for an uppercut (sweeps low -> high)
+      const upper = attackType === 'uppercut';                            // the arc stands up in the YZ plane for an uppercut (sweeps low -> high)
       trail.rotation.z = upper ? Math.PI / 2 : 0; trail.position.x = upper ? UPPER.x : 0;
       const a = trailCol.array, n = SLASH.trailSegs;
       for (let i = 0; i <= n; i++) {
         const ui = i / n, age = u - ui;
         let al = 0;
-        if (age >= 0) al = Math.pow(Math.max(0, 1 - age / (SLASH.trailTail + 0.3 * fast)), 1.4) * fade;   // a fast slash drags a longer crescent
-        a[(i * 2) * 4 + 3] = al;                                          // outer edge: bright
-        a[(i * 2 + 1) * 4 + 3] = al * 0.12;                               // inner edge: soft
+        if (age >= 0) al = Math.pow(Math.max(0, 1 - age / (SLASH.trailTail + 0.3 * fast)), 1.4) * fade;   // a fast slash drags a longer arc
+        const o = i * 16;                                                 // 4 vertices x 4 floats: [edge, edge, body, tail] alpha at +3
+        a[o + 3] = al; a[o + 7] = al * 0.95; a[o + 11] = al * 0.55; a[o + 15] = al * 0.04;
       }
       trailCol.needsUpdate = true;
     } else trail.visible = false;
@@ -902,7 +945,13 @@ function createPuppet(scene, cosmetics) {
     setAttack(v, type) { attackP = v; if (type) attackType = type; },
     setGuard(v) { guardState = v | 0; },
     flash(power = 1) { flashT = FLASH_TIME; flashPow = power; },
-    flashHit(color) { hitCol.set(color == null ? 0xffffff : color); hitT = HIT_PULSE_TIME; },   // struck / parried: brief white (or crimson) hull pulse
+    flashHit(color, kx, kz) {                                            // struck / parried: brief white (or crimson) hull pulse + a 120 ms recoil snap along (kx, kz), or backwards
+      hitCol.set(color == null ? 0xffffff : color); hitT = HIT_PULSE_TIME;
+      let dx = kx, dz = kz;
+      if (!(Math.hypot(dx || 0, dz || 0) > 1e-4)) { dx = -Math.sin(yaw); dz = -Math.cos(yaw); }
+      const l = Math.hypot(dx, dz) || 1;
+      recoilX = dx / l; recoilZ = dz / l; recoilT = RECOIL_TIME;
+    },
     update
   };
   return api;
@@ -955,28 +1004,28 @@ export function createScene() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  // Bright 1.85 hemisphere + 1.65 sun can push light surfaces past white. The neutral tone mapper (three r162+) rolls highlights off WITHOUT shifting hues, so the palette stays
-  // true. Older three builds simply skip it (the guard), and EXPOSURE is the single knob to turn the whole image down.
+  // The neutral tone mapper (three r162+) rolls highlights off WITHOUT shifting hues, so the palette stays true. Older three builds simply skip it (the guard),
+  // and EXPOSURE is the single knob to turn the whole image up or down.
   if (THREE.NeutralToneMapping !== undefined) { renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = EXPOSURE; }
   document.body.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  // clear morning sky: a screen-space gradient (zenith at the top of the screen, pale horizon mist at the bottom), see SKY_STOPS
+  // night-twilight sky: a screen-space gradient (indigo zenith at the top of the screen, misty slate horizon at the bottom), see SKY_STOPS
   const sky = document.createElement('canvas'); sky.width = 2; sky.height = 512;
   const sg = sky.getContext('2d'), grad = sg.createLinearGradient(0, 0, 0, 512);
   for (const [stop, col] of SKY_STOPS) grad.addColorStop(stop, col);
   sg.fillStyle = grad; sg.fillRect(0, 0, 2, 512);
   const skyTex = new THREE.CanvasTexture(sky); skyTex.colorSpace = THREE.SRGBColorSpace;
   scene.background = skyTex;
-  scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);          // light atmospheric horizon mist (metres)
+  scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);          // twilight horizon mist (metres)
 
   // far = 640 m: the roof is 110 m x 75 m, but the skyline ring reaches 360 m from the centre (+ tower size, + the player standing near the roof edge)
   // (CAM.fov is read here, so the FOV the lobby slider saved before createScene() is already in effect)
   const camera = new THREE.PerspectiveCamera(CAM.fov, window.innerWidth / window.innerHeight, 0.1, 640);
 
-  // lights: the sun follows the player (see setFocus) so one shadow map covers the area around you
-  scene.add(new THREE.HemisphereLight(HEMI.sky, HEMI.ground, HEMI.intensity));   // cool daylight fill: shadowed faces keep their colour and shape
-  const sun = new THREE.DirectionalLight(SUN.color, SUN.intensity);               // warm-white sun high in the sky: crisp, short shadows
+  // lights: the moon follows the player (see setFocus) so one shadow map covers the area around you
+  scene.add(new THREE.HemisphereLight(HEMI.sky, HEMI.ground, HEMI.intensity));   // cool fill: shadowed faces keep their shape without lifting the roof out of the dark
+  const sun = new THREE.DirectionalLight(SUN.color, SUN.intensity);               // crisp cold moonlight high in the sky: hard, short shadows
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);                  // 1024 keeps District at 60+ FPS (was 4096)
   const sc = sun.shadow.camera;
@@ -1001,7 +1050,7 @@ export function createScene() {
     scene.add(mesh);
   }
 
-  // ---- rim trims: a crisp light-steel coping strip (map.rect.lip wide) along the roof edge and around every skylight hole. Visual only.
+  // ---- rim trims: a crisp cool-steel coping strip (map.rect.lip wide) along the roof edge and around every skylight hole. Visual only.
   const lip = m(map.rect.lip), TH = 0.05, trimMat = new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.5, metalness: 0.1 });
   const trim = (x0, x1, z0, z1) => {                                   // metres, axis-aligned rectangle on the floor
     const t = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, TH, z1 - z0), trimMat);
@@ -1098,13 +1147,13 @@ export function createScene() {
     }
   }
 
-  // ---- flush the accent bands: one InstancedMesh (= one draw call) per shape and colour. Plain matte paint: no emissive, no glow.
+  // ---- flush the accent bands: one InstancedMesh (= one draw call) per shape and colour. Matte paint with a faint ember emissive (35 %), so the runner-vision accents glow softly in the twilight.
   const unitBox = new THREE.BoxGeometry(1, 1, 1), unitCyl = new THREE.CylinderGeometry(1, 1, 1, 28);
   for (const kind of ['box', 'cyl']) {
     for (const key of Object.keys(glow[kind])) {
       const list = glow[kind][key];
       if (!list.length) continue;
-      const mat = new THREE.MeshStandardMaterial({ color: PAINT[key], roughness: 0.5, metalness: 0.1 });
+      const mat = new THREE.MeshStandardMaterial({ color: PAINT[key], roughness: 0.5, metalness: 0.1, emissive: PAINT[key], emissiveIntensity: key === 'white' ? 0.12 : 0.35 });
       const inst = new THREE.InstancedMesh(kind === 'box' ? unitBox : unitCyl, mat, list.length);
       list.forEach((mx, i) => inst.setMatrixAt(i, mx));
       inst.instanceMatrix.needsUpdate = true;
@@ -1115,13 +1164,13 @@ export function createScene() {
   }
 
   // ---- distant city skyline: ONE InstancedMesh (one draw call) of SKYLINE.count towers in a ring SKYLINE.rMin..rMax metres round the arena centre. No shadows (neither cast nor
-  // received), flat pale colours via instanceColor, and the scene fog melts the far ones into the horizon mist. The base sits SKYLINE.baseY below the roof (a city street far below)
+  // received), dark slate tones via instanceColor, and the scene fog melts the far ones into the twilight mist. The base sits SKYLINE.baseY below the roof (a city street far below)
   // and the tops climb with distance (topNear .. topFar relative to the roof), so near towers stay below eye level and the far skyline stands against the sky.
   {
     const rnd = makeRnd(20260), n = SKYLINE.count, tint = new THREE.Color(), mx = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
     const geo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);                // unit tower standing on y = 0
     const skyline = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff }), n);
-    const TONES = [0xc3cfdb, 0xd2dae3, 0xb4c2d1, 0xdfe4ea, 0xcdc8be, 0xa9b8c9];     // cool glass greys + a few warm limestone towers
+    const TONES = [0x2a3547, 0x334057, 0x232d3e, 0x3b475e, 0x2e3446, 0x425068];     // cool dark slate / indigo towers, a few lighter ones for depth
     for (let i = 0; i < n; i++) {
       const ang = ((i + 0.15 + rnd() * 0.7) / n) * Math.PI * 2;                      // one tower per angular slot: an even ring with natural jitter
       const k = rnd(), r = SKYLINE.rMin + (SKYLINE.rMax - SKYLINE.rMin) * k;
@@ -1154,7 +1203,7 @@ export function createScene() {
     itMarker.rotation.y = t * 2;
   }
 
-  // keep the sun (and its shadow box) around the player, so the whole roof gets shadows where you actually are
+  // keep the moon (and its shadow box) around the player, so the whole roof gets shadows where you actually are
   function setFocus(feet) {
     sun.position.set(feet.x + SUN.offset[0], feet.y + SUN.offset[1], feet.z + SUN.offset[2]);
     sun.target.position.set(feet.x, feet.y, feet.z);
@@ -1169,7 +1218,7 @@ export function createScene() {
 
   // ---- grapple tether: one thin glowing cylinder + a hook ball per player, created on first use
   const ropeGeo = new THREE.CylinderGeometry(0.035, 0.035, 1, 8), hookGeo = new THREE.SphereGeometry(0.13, 10, 8);
-  const ropeMat = new THREE.MeshBasicMaterial({ color: 0x0e7490, toneMapped: false });   // deep teal: readable against the bright sky and the light floor
+  const ropeMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, toneMapped: false });   // bright cyan: readable against the dark twilight roof
   const ropes = [], UP = new THREE.Vector3(0, 1, 0), rdir = new THREE.Vector3();
   // from / to = {x, y, z} in metres (torso, anchor); pass null to hide this player's rope.
   function setGrapple(idx, from, to) {
@@ -1192,9 +1241,11 @@ export function createScene() {
     r.line.visible = r.hook.visible = true;
   }
 
-  // ---- puppets: every pod is registered here so view.update(dt) can animate the floating blades, slash trails and hit flashes. `cosmetics` = { body, blade, trail, color, glow }.
+  // ---- puppets: every pod is registered here so view.update(dt) can animate the floating blades, slash arcs and hit flashes. `cosmetics` = { body, blade, trail, color, glow }.
+  // Every match puppet gets the fx hooks (tip sparks); function declarations below are hoisted, so spawnSparks is ready by the time the first puppet updates.
   const puppets = [];
-  function addPuppet(cosmetics) { const pu = createPuppet(scene, cosmetics); puppets.push(pu); return pu; }
+  const puppetFx = { spark: (pos, dir, color, count, mode) => spawnSparks(pos, dir, color, count, mode) };
+  function addPuppet(cosmetics) { const pu = createPuppet(scene, cosmetics, puppetFx); puppets.push(pu); return pu; }
   // ---- shockwave rings (Air Dive Slam, NORMAL blending so they pop in daylight): a teal ring + a saffron inner ring + a faint disc expand over `dur` s to `radius` m on the floor, then remove themselves
   const shockRingGeo = new THREE.RingGeometry(0.8, 1, 64).rotateX(-Math.PI / 2), shockDiscGeo = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
   const shocks = [];
@@ -1213,21 +1264,22 @@ export function createScene() {
     }
   }
   // ---- CLASH FX (all pooled, zero allocation per hit) ----------------------------------------------------------------------------------------------------
-  // Sparks: ONE InstancedMesh of 48 streaks = 1 draw call. Additive material, so "fading" is the instance colour going to black and the streak shrinking; no per-instance alpha needed.
-  // mode 'cone' = a spray around `dir` (knockback direction), 'sphere' = a 360 degree burst, 'ground' = a radial spray along the floor (dive-slam touchdown).
-  const SPARK_N = 48, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
-  const sparkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.02, 0.02, 0.4),
+  // Sparks: ONE InstancedMesh of 64 hot streaks (0.032 x 0.032 x 0.55) = 1 draw call. Additive material, so "fading" is the instance colour going to black and the streak shrinking; no per-instance alpha needed.
+  // mode 'cone' = a spray around `dir` (knockback direction), 'sphere' = a 360 degree burst, 'ground' = a radial spray along the floor (dive-slam touchdown),
+  // 'ember' = slow, tiny, long-lived embers shed off the sweeping blade tip (trail behind `dir`).
+  const SPARK_N = 64, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
+  const sparkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.032, 0.032, 0.55),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }), SPARK_N);
   sparkMesh.frustumCulled = false; sparkMesh.castShadow = false; sparkMesh.receiveShadow = false; sparkMesh.renderOrder = 5;
   const sPos = new Float32Array(SPARK_N * 3), sVel = new Float32Array(SPARK_N * 3), sCol = new Float32Array(SPARK_N * 3), sLife = new Float32Array(SPARK_N), sMax = new Float32Array(SPARK_N);
-  const sM = new THREE.Matrix4(), sQ = new THREE.Quaternion(), sV = new THREE.Vector3(), sS = new THREE.Vector3(), sP = new THREE.Vector3(), sC = new THREE.Color();
+  const sM = new THREE.Matrix4(), sQ = new THREE.Quaternion(), sV = new THREE.Vector3(), sS = new THREE.Vector3(), sP = new THREE.Vector3(), sC = new THREE.Color(), sBase = new THREE.Color();
   for (let i = 0; i < SPARK_N; i++) { sM.compose(sP.set(0, -999, 0), sQ.identity(), ZERO_S); sparkMesh.setMatrixAt(i, sM); sparkMesh.setColorAt(i, sC.setRGB(0, 0, 0)); }
   scene.add(sparkMesh);
   let sparkHead = 0, sparksLive = 0;
   const rnd2 = () => Math.random() * 2 - 1;
   // pos = {x, y, z} metres; dir = {x, y, z} (any length; null = up); color = hex number or THREE.Color
   function spawnSparks(pos, dir, color, count = 12, mode = 'cone') {
-    const base = new THREE.Color(color == null ? 0xffffff : color).lerp(WHITE, 0.3);
+    sBase.set(color == null ? 0xffffff : color).lerp(WHITE, mode === 'ember' ? 0.15 : 0.4);   // hotter: pushed toward white-hot
     let bx = 0, by = 1, bz = 0;
     if (dir) { const l = Math.hypot(dir.x, dir.y, dir.z) || 1; bx = dir.x / l; by = dir.y / l; bz = dir.z / l; }
     for (let k = 0; k < count; k++) {
@@ -1237,13 +1289,15 @@ export function createScene() {
         dx = rnd2(); dy = rnd2(); dz = rnd2(); const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 5 + Math.random() * 8;
       } else if (mode === 'ground') {
         const a = Math.random() * 6.2832; dx = Math.cos(a); dz = Math.sin(a); dy = 0.1 + Math.random() * 0.3; sp = 6 + Math.random() * 8; ox = dx * 0.4; oz = dz * 0.4; life += 0.1;
+      } else if (mode === 'ember') {
+        dx = bx + rnd2() * 0.9; dy = by + rnd2() * 0.9; dz = bz + rnd2() * 0.9; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 1.2 + Math.random() * 3.2; life = 0.3 + Math.random() * 0.3;
       } else {
         dx = bx + rnd2() * 0.6; dy = by + rnd2() * 0.6; dz = bz + rnd2() * 0.6; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 6 + Math.random() * 9;
       }
       sPos[i * 3] = pos.x + ox; sPos[i * 3 + 1] = pos.y; sPos[i * 3 + 2] = pos.z + oz;
       sVel[i * 3] = dx * sp; sVel[i * 3 + 1] = dy * sp; sVel[i * 3 + 2] = dz * sp;
-      const v = 0.75 + 0.25 * Math.random();
-      sCol[i * 3] = base.r * v; sCol[i * 3 + 1] = base.g * v; sCol[i * 3 + 2] = base.b * v;
+      const v = 0.8 + 0.2 * Math.random();
+      sCol[i * 3] = sBase.r * v; sCol[i * 3 + 1] = sBase.g * v; sCol[i * 3 + 2] = sBase.b * v;
       sLife[i] = sMax[i] = life;
     }
     sparksLive = SPARK_N;                                              // wake the updater (it goes back to sleep when every streak is dead)
@@ -1266,11 +1320,59 @@ export function createScene() {
       sS.set(0.35 + 0.65 * f, 0.35 + 0.65 * f, Math.min(1.6, 0.25 + spd * 0.07) * (0.4 + 0.6 * f));
       sM.compose(sP.set(sPos[i3], sPos[i3 + 1], sPos[i3 + 2]), sQ, sS);
       sparkMesh.setMatrixAt(i, sM);
-      const g = Math.pow(f, 0.6) * 1.3;
+      const g = Math.pow(f, 0.6) * 1.6;                                // hotter than before: the streaks burn above 1.0 (additive, un-tonemapped) until they cool
       sparkMesh.setColorAt(i, sC.setRGB(sCol[i3] * g, sCol[i3 + 1] * g, sCol[i3 + 2] * g));
     }
     sparksLive = live;
     sparkMesh.instanceMatrix.needsUpdate = true; if (sparkMesh.instanceColor) sparkMesh.instanceColor.needsUpdate = true;
+  }
+
+  // Dust / ember puffs: ONE InstancedMesh of 40 low-poly blobs (1 draw call, no shadows, additive). Landings, push-offs, wall-kicks and dashes kick up pale stone dust (70 %) and a few
+  // drifting amber embers (30 %). They expand while the colour fades to black (= transparent when additive), so nothing needs per-instance alpha. Nothing allocates per puff.
+  const DUST_N = 40, DUST_DUST = new THREE.Color(0x8b95a8).multiplyScalar(0.55), DUST_EMBER = new THREE.Color(0xff9a3c);
+  const dustMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.5, 0),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }), DUST_N);
+  dustMesh.frustumCulled = false; dustMesh.castShadow = false; dustMesh.receiveShadow = false; dustMesh.renderOrder = 4;
+  const dPos = new Float32Array(DUST_N * 3), dVel = new Float32Array(DUST_N * 3), dCol = new Float32Array(DUST_N * 3), dLife = new Float32Array(DUST_N), dMax = new Float32Array(DUST_N), dSize = new Float32Array(DUST_N), dEmber = new Uint8Array(DUST_N);
+  const dM = new THREE.Matrix4(), dQ = new THREE.Quaternion(), dS = new THREE.Vector3(), dP = new THREE.Vector3(), dC = new THREE.Color();
+  for (let i = 0; i < DUST_N; i++) { dM.compose(dP.set(0, -999, 0), dQ.identity(), ZERO_S); dustMesh.setMatrixAt(i, dM); dustMesh.setColorAt(i, dC.setRGB(0, 0, 0)); }
+  scene.add(dustMesh);
+  let dustHead = 0, dustLive = 0;
+  // pos = {x, y, z} metres (usually the feet); count ~ 4 .. 12
+  function spawnDust(pos, count = 6) {
+    for (let k = 0; k < count; k++) {
+      const i = dustHead; dustHead = (dustHead + 1) % DUST_N;
+      const ember = Math.random() < 0.3, a = Math.random() * 6.2832, sp = (ember ? 0.6 : 1.2) + Math.random() * (ember ? 1.6 : 2.6);
+      dPos[i * 3] = pos.x + Math.cos(a) * 0.15; dPos[i * 3 + 1] = pos.y + 0.05; dPos[i * 3 + 2] = pos.z + Math.sin(a) * 0.15;
+      dVel[i * 3] = Math.cos(a) * sp; dVel[i * 3 + 1] = ember ? 0.8 + Math.random() * 1.6 : 0.3 + Math.random() * 0.9; dVel[i * 3 + 2] = Math.sin(a) * sp;
+      const c = ember ? DUST_EMBER : DUST_DUST, v = 0.75 + 0.25 * Math.random();
+      dCol[i * 3] = c.r * v; dCol[i * 3 + 1] = c.g * v; dCol[i * 3 + 2] = c.b * v;
+      dEmber[i] = ember ? 1 : 0;
+      dSize[i] = ember ? 0.05 + Math.random() * 0.05 : 0.14 + Math.random() * 0.16;
+      dLife[i] = dMax[i] = (ember ? 0.5 : 0.4) + Math.random() * 0.3;
+    }
+    dustLive = DUST_N;
+  }
+  function updateDust(dt) {
+    if (!dustLive) return;
+    let live = 0;
+    const drag = Math.exp(-3.2 * dt);
+    for (let i = 0; i < DUST_N; i++) {
+      if (dMax[i] <= 0) continue;
+      dLife[i] -= dt;
+      if (dLife[i] <= 0) { dMax[i] = 0; dM.compose(dP.set(0, -999, 0), dQ.identity(), ZERO_S); dustMesh.setMatrixAt(i, dM); dustMesh.setColorAt(i, dC.setRGB(0, 0, 0)); continue; }
+      live++;
+      const i3 = i * 3;
+      dVel[i3] *= drag; dVel[i3 + 2] *= drag;
+      dVel[i3 + 1] = dVel[i3 + 1] * drag + (dEmber[i] ? 1.2 : -2.2) * dt;       // embers drift up, dust settles
+      dPos[i3] += dVel[i3] * dt; dPos[i3 + 1] = Math.max(0.02, dPos[i3 + 1] + dVel[i3 + 1] * dt); dPos[i3 + 2] += dVel[i3 + 2] * dt;
+      const f = dLife[i] / dMax[i], sc = dSize[i] * (0.6 + 1.1 * (1 - f)), g = Math.pow(f, 1.3);
+      dM.compose(dP.set(dPos[i3], dPos[i3 + 1], dPos[i3 + 2]), dQ, dS.set(sc, sc, sc));
+      dustMesh.setMatrixAt(i, dM);
+      dustMesh.setColorAt(i, dC.setRGB(dCol[i3] * g, dCol[i3 + 1] * g, dCol[i3 + 2] * g));
+    }
+    dustLive = live;
+    dustMesh.instanceMatrix.needsUpdate = true; if (dustMesh.instanceColor) dustMesh.instanceColor.needsUpdate = true;
   }
 
   // Clash waves: 6 pooled groups (a camera-facing shock ring + a core flash sphere), 0.22 s expand + fade. Drawn on top (depthTest off) so a clash is readable even inside the pods.
@@ -1304,7 +1406,7 @@ export function createScene() {
       w.core.scale.setScalar((0.3 + 0.45 * e) * w.s); w.coreMat.opacity = 0.9 * Math.pow(1 - k, 2.5);
     }
   }
-  function update(dt) { for (const pu of puppets) pu.update(dt); updateShocks(dt); updateSparks(dt); updateWaves(dt); }
+  function update(dt) { for (const pu of puppets) pu.update(dt); updateShocks(dt); updateSparks(dt); updateDust(dt); updateWaves(dt); }
 
-  return { renderer, scene, camera, addPuppet, update, spawnShockwave, spawnSparks, spawnClashWave, setItMarker, setFocus, setGrapple };
+  return { renderer, scene, camera, addPuppet, update, spawnShockwave, spawnSparks, spawnDust, spawnClashWave, setItMarker, setFocus, setGrapple };
 }

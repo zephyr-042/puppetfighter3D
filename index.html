@@ -102,6 +102,16 @@
   #hurt.show { animation: hurt .45s ease-out; }
   @keyframes hurt { 0% { opacity: 1; } 100% { opacity: 0; } }
 
+  /* IMPACT FLASH (ufotable style): a 2-frame (~35 ms, main.js sets the exact duration from JUICE.impactFlash) full-screen cut: frame 1 = hard white, frame 2 = crushed black, then gone.
+     Restarted through the .on class on heavy hits (>= 60 dmg), perfect parries and KOs. Opacity only, so it is compositor-cheap. */
+  #impactFlash { position: fixed; inset: 0; z-index: 6; pointer-events: none; opacity: 0; background: #fff; }
+  #impactFlash.on { animation: impactflash .035s steps(1, end) 1; }
+  @keyframes impactflash {
+    0%   { opacity: .82; background: #fff; }
+    50%  { opacity: .5;  background: #05060a; }
+    100% { opacity: 0;   background: #05060a; }
+  }
+
   /* kill feed, top right under the PLAYERS / PING box: newest on top, each entry fades out after ~5 s */
   #killFeed { right: 12px; top: 50px; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; max-width: 46vw; }
   #killFeed .kf { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 4px; font-size: 12.5px; font-weight: 600; white-space: nowrap;
@@ -223,6 +233,7 @@
   <div id="floaters"></div>
   <div id="combo"></div>
 </div>
+<div id="impactFlash" aria-hidden="true"></div>
 <div id="killFeed" class="hud"></div>
 <div id="hpBox" class="hud">
   <div class="top"><span>PULSE</span><b><span id="hpNum">100</span><small>HP</small></b><span id="koNum">KO 0</span></div>
