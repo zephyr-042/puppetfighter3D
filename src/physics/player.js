@@ -4,13 +4,15 @@
 // Quake-style air-strafing (no air drag, no top speed), b-hop landing window, crouch-slide, dash burst, double jump,
 // wall-run + wall-kick, dash with Phase-Dodge i-frames (`dodgeT`), grapple / sticky hand (hold E / right mouse), automatic ledge mantle, Kinetic Slash (Left-Click: floating-blade cleave +
 // magnetic lunge that hands your momentum back, see MELEE) and applyKnockback (what a hit does to the victim). Coming next: pillar orbit.
+// LOADOUT: `state.loadout = { body, blade }` holds the equipped LOADOUTS stat blocks. The body's speedMult scales the run speed, dashCdMult the dash cooldown; the blade's
+// reachMult (magnetic lock reach), cdMult (swing cooldown) and lungeMult (lunge speed) shape the slash. (HP, hit radius, knock resistance, damage and knockback are enforced by the server.)
 // One state object per player (6 per match). `state.locked` (set by main.js while stunned, in countdown or round / match end)
 // makes stepPlayer ignore the input snapshot, so knockback plays out under normal gravity / friction with no steering.
 // Loads after: config.js, physics/world.js
 // Speeds in `state` are in METRES / s (already scaled); config numbers are in old units and go through m().
 
 // MAX_FLOW_SPEED (below) is the soft aerodynamic ceiling on horizontal speed.
-import { STEP, SCALE, m, PUPPET, RUN, MOVE, JUMP, BHOP, DASH, SLIDE, WALLRUN, GRAPPLE, MANTLE, MELEE, PARRY } from '../config.js';
+import { STEP, SCALE, m, PUPPET, RUN, MOVE, JUMP, BHOP, DASH, SLIDE, WALLRUN, GRAPPLE, MANTLE, MELEE, PARRY, loadoutStats } from '../config.js';
 import { movePlayer, hasHeadroom, detectWall, groundGap, groundNormal, raycastGrapple, feetPos, checkLedgeMantle } from './world.js';
 
 // Soft aerodynamic speed ceiling, old units / s (Titanfall 2 "flow" zone). Horizontal speed above it bleeds back toward it
@@ -20,8 +22,10 @@ const MAX_FLOW_SPEED = 760;
 // Input snapshot with nothing pressed (used while a player is locked).
 export const IDLE_INPUT = Object.freeze({ ax: 0, az: 0, moving: false, fwd: false, jump: false, dash: false, slide: false, grapple: false, attack: false, parry: false });
 
-export function createPlayerState() {
+// `cosmetics` = { body, blade, trail, color, glow } (anything is sanitized): picks the loadout stat blocks.
+export function createPlayerState(cosmetics) {
   return { vx: 0, vz: 0, vy: 0, facing: 0, runT: 0, isIt: false, locked: false, wallHit: false, jumpBuf: 0, coyote: 0,
+           loadout: loadoutStats(cosmetics),   // { body, blade }: the equipped LOADOUTS stat blocks (speedMult, dashCdMult / cdMult, lungeMult, reachMult ...)
            sliding: false, crouching: false, downhill: false, slideBoostCd: 0, height: m(PUPPET.height),   // crouching: slow Shift on the ground (SLIDE.crouchSpeed, no boost); downhill: grounded on a real slope (groundNormal.y < 0.985) with the velocity pointing down it
            wasGrounded: true, airT: 0, bhopTimer: 0, bhopChain: 0,
            dashT: 0, dashCd: 0, dashX: 0, dashZ: 1, dashSpeed: 0,
@@ -39,7 +43,7 @@ export function createPlayerState() {
            diveStartY: 0,      // metres: feet height when the dive started
            dropHeight: 0,      // metres fallen during the last dive, set on touchdown together with slamLanded (the server derives the same number itself)
            slamLanded: false,  // set on the tick the dive touches down; main.js emits 'slam' to the server and clears it
-           attackT: 0, attackCd: 0, attackYaw: 0,                  // melee: s left of the blade swing (MELEE.attackTime), cooldown (MELEE.cooldown), yaw the pod faces during the swing
+           attackT: 0, attackCd: 0, attackYaw: 0,                  // melee: s left of the blade swing (MELEE.attackTime), cooldown (MELEE.cooldown x blade.cdMult), yaw the pod faces during the swing
            lungeT: 0, lungeX: 0, lungeZ: 1, lungeV: 0, lungePre: 0, // magnetic lunge: s left, direction, lunge speed (m / s), the momentum to hand back afterwards (m / s)
            stunT: 0,           // s left of hit-stun (set by applyKnockback): input ignored, knockback plays out
            slashEvt: null,     // { dirX, dirZ, speed } set on the tick a slash starts; main.js sends it to the server and clears it (speed = pre-lunge horizontal speed, old units / s)
@@ -57,7 +61,8 @@ export function endGrapple(s, cd = GRAPPLE.cooldown) {
   s.grappleActive = false; s.grappleTarget = -1; s.grappleT = 0; s.grappleCd = cd;
 }
 
-// A confirmed hit on THIS player (main.js calls it for the 'hit' event whose targetId is you). (kx, ky, kz) is the knockback velocity in m / s.
+// A confirmed hit on THIS player (main.js calls it for the 'hit' event whose targetId is you). (kx, ky, kz) is the knockback velocity in m / s
+// (the server has already applied this body's knockResist).
 // Velocity that points back at the attacker is cancelled first (so running into a slash cannot eat the knockback), then the knockback is added;
 // the vertical part lifts the pod off the floor so ground friction cannot swallow it. Grapple, dash, slide and any lunge are cut, input is ignored for `stun`.
 export function applyKnockback(s, kx, ky, kz, stun = MELEE.hitStun) {
@@ -73,10 +78,10 @@ export function applyKnockback(s, kx, ky, kz, stun = MELEE.hitStun) {
   if (s.grappleActive) endGrapple(s);
 }
 
-// ground top speed for the current momentum (old units -> metres). This is the PLAIN run speed; b-hop / air speed can exceed it.
+// ground top speed for the current momentum (old units -> metres). This is the PLAIN run speed (x the body's speedMult); b-hop / air speed can exceed it.
 export function runSpeed(s) {
   const f = Math.min(1, s.runT / RUN.rampT);
-  return m(RUN.min + (RUN.max - RUN.min) * f) * (s.isIt ? RUN.itBonus : 1);
+  return m(RUN.min + (RUN.max - RUN.min) * f) * (s.isIt ? RUN.itBonus : 1) * s.loadout.body.speedMult;
 }
 
 // runT bookkeeping. Grows only on clean ground running; held in the air (so jumps / slides / dashes keep it);
@@ -122,6 +127,7 @@ export function stepPlayer(s, inp, ctx) {
   if (s.stunT > 0) { s.stunT = Math.max(0, s.stunT - STEP); inp = IDLE_INPUT; }   // hit-stun: knockback plays out with no steering
   if (s.locked) inp = IDLE_INPUT;                             // stunned / frozen: no steering, jumps, dashes or slides (knockback keeps its velocity)
   s.sfx.length = 0;                                           // this tick's sound events (main.js plays them right after the step)
+  const body = s.loadout.body, blade = s.loadout.blade;       // equipped LOADOUTS stat blocks
   const grounded = ctx.player.grounded;
   if (s.diving && grounded) { s.diving = false; s.slamLanded = true; s.dropHeight = Math.max(0, s.diveStartY - feetPos(ctx).y); }   // Air Dive touchdown: main.js sends 'slam' (the server owns the shockwave)
   // A landing needs a real stretch in the air. Rapier's grounded flag can drop for a single tick while running on flat
@@ -264,13 +270,13 @@ export function stepPlayer(s, inp, ctx) {
 
   if (s.diving && (launched || s.wallRunning || grappling)) s.diving = false;   // a jump / kick / wall catch / hook ends the dive
 
-  // ---- dash (F): locks a horizontal direction for DASH.duration at DASH.speed (or the current speed if that is higher)
+  // ---- dash (F): locks a horizontal direction for DASH.duration at DASH.speed (or the current speed if that is higher). The cooldown is x the body's dashCdMult.
   if (inp.dash && s.dashCd <= 0 && s.dashT <= 0) {
     let dx = inp.ax, dz = inp.az;
     if (!inp.moving) { dx = Math.sin(s.facing); dz = Math.cos(s.facing); }
     s.dashX = dx; s.dashZ = dz;
     s.dashSpeed = Math.max(m(DASH.speed), Math.hypot(s.vx, s.vz));
-    s.dashT = DASH.duration; s.dashCd = DASH.cooldown; s.dashElapsed = 0;
+    s.dashT = DASH.duration; s.dashCd = DASH.cooldown * body.dashCdMult; s.dashElapsed = 0;
     s.dodgeT = DASH.dodgeIframes;                             // Phase-Dodge: invulnerable for the first dodgeIframes seconds of the dash (independent of dashT, so a jump-cancel keeps it)
     s.sliding = false; s.sfx.push('dash');
   }
@@ -282,6 +288,7 @@ export function stepPlayer(s, inp, ctx) {
   // rail is kept, you still slash). The lunge snaps the horizontal velocity along the aim (or onto the nearest opponent inside the cleave cone, see
   // inp.melee.targets) at max(lungeSpeed, current speed) for lungeDuration, then hands back exactly the speed you came in with, so a slash chains straight into
   // wall-runs and b-hops. Damage / knockback scale with that INCOMING horizontal speed, which the server re-checks (see s.slashEvt, main.js, server.js).
+  // The equipped blade scales the lock reach (reachMult), the cooldown (cdMult) and the lunge speed (lungeMult).
   if (inp.attack && s.attackCd <= 0) {
     const mel = inp.melee || null;
     let ax = mel ? mel.dirX : Math.sin(s.facing), az = mel ? mel.dirZ : Math.cos(s.facing);
@@ -292,7 +299,7 @@ export function stepPlayer(s, inp, ctx) {
     // magnetic lock: nearest opponent inside the cleave cone and reach (feet positions, metres)
     let dirX = ax, dirZ = az, lockDist = -1;
     if (mel && mel.targets && mel.targets.length) {
-      const f = feetPos(ctx), reach = m(MELEE.reach);
+      const f = feetPos(ctx), reach = m(MELEE.reach * blade.reachMult);
       let best = Infinity;
       for (const t of mel.targets) {
         const dx = t.x - f.x, dz = t.z - f.z, d = Math.hypot(dx, dz);
@@ -315,12 +322,12 @@ export function stepPlayer(s, inp, ctx) {
       s.diving = true; s.diveStartY = feetPos(ctx).y; s.vy = -m(MELEE.diveSpeed); s.dashT = 0;
     }
     s.parryT = 0;                                             // swinging drops the guard
-    s.attackT = MELEE.attackTime; s.attackCd = MELEE.cooldown; s.attackYaw = Math.atan2(dirX, dirZ);
+    s.attackT = MELEE.attackTime; s.attackCd = MELEE.cooldown * blade.cdMult; s.attackYaw = Math.atan2(dirX, dirZ);
     s.sfx.push('slash');
     s.slashEvt = { dirX, dirZ, speed: Math.min(pre / SCALE, 2000), type };   // type 'slam' only announces the dive to the server: the damage comes with 'slam' on touchdown
 
     if (!dashing && !grappling && !s.wallRunning && type !== 'slam') {
-      const lv = Math.max(m(MELEE.lungeSpeed), pre);
+      const lv = Math.max(m(MELEE.lungeSpeed) * blade.lungeMult, pre);
       let dur = MELEE.lungeDuration;
       if (lockDist >= 0) dur = Math.min(dur, Math.max(0, (lockDist - m(MELEE.standOff)) / lv));   // stop standOff short of the locked target
       if (dur > STEP * 0.5) { s.lungeT = dur; s.lungeX = dirX; s.lungeZ = dirZ; s.lungeV = lv; s.lungePre = pre; }

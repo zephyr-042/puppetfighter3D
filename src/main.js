@@ -1,7 +1,12 @@
 // src/main.js
-// MAIN: boots the world + scene, joins the Socket.IO room, runs YOUR player at 60 Hz (client-authoritative, 0 ms movement lag), sends a
+// MAIN: boots the world + scene, shows the LOADOUT LOBBY, joins the Socket.IO room, runs YOUR player at 60 Hz (client-authoritative, 0 ms movement lag), sends a
 // volatile 'state' packet at 30 Hz, and renders every remote player from the server's 30 Hz 'snapshot' with exponential smoothing.
 // No bots and no tag rules here any more: movement lives in physics/player.js, the room in server.js, keyboard in input.js.
+//
+// LOBBY: before joining you pick a chassis / blade / speed trail / armour + glow colour (LOADOUTS in config.js), FOV and mouse sensitivity. Everything is saved in localStorage
+// (pf3d.loadout / pf3d.fov / pf3d.sens). A live turntable preview (scene.js createPreviewRenderer) and the stat bars follow every click. The choice goes to the server in 'join'
+// as `cosmetics`; the server sanitizes it, enforces the stats (hp, hit radius, knock resistance, reach, cooldown, damage, knockback) and sends it back to everybody.
+// FOV / sensitivity are applied by writing CAM.fov / CAM.mouseSens (config.js) BEFORE the scene and camera rig are created, and live while you drag the sliders.
 //
 // One local tick (STEP = 1/60):
 //   1. read input -> stepPlayer (queues the kinematic move)      2. stepWorld (capsule moves, ragdolls tumble)
@@ -21,13 +26,14 @@
 
 import * as THREE from 'three';
 import { io } from 'socket.io-client';
-import { STEP, MAX_STEPS_PER_FRAME, SCALE, RUN, CAM, PUPPET, GRAPPLE, MELEE, MAP, JUICE, PARRY, DASH, m } from './config.js';
+import { STEP, MAX_STEPS_PER_FRAME, SCALE, RUN, CAM, PUPPET, GRAPPLE, MELEE, MAP, JUICE, PARRY, DASH, m,
+         LOADOUTS, ARMOR_SWATCHES, GLOW_SWATCHES, sanitizeCosmetics, loadoutStats } from './config.js';
 import DISTRICT_MAP from './game/maps.js';
 import { createWorld, addPlayerCapsule, stepWorld, feetPos, placePlayer, hasFallen } from './physics/world.js';
 import { createPlayerState, stepPlayer, endGrapple, torsoPos, applyKnockback } from './physics/player.js';
 import { spawnRagdoll, syncRagdollMeshes, despawnRagdoll, ragdollCenter, ragdollVelocity } from './physics/ragdoll.js';
 import { readInput, clearInput } from './input.js';
-import { createScene } from './render/scene.js';
+import { createScene, createPreviewRenderer } from './render/scene.js';
 import { createCameraRig, forwardOf, updateCamera, triggerLandDip } from './render/camera.js';
 
 const SEND_EVERY = 2;               // sim ticks per 'state' packet: 60 Hz / 2 = 30 Hz
@@ -35,10 +41,18 @@ const SMOOTH = 18;                  // remote smoothing rate: k = 1 - exp(-SMOOT
 const SNAP_DIST = 20;               // m: a remote farther than this from its target snaps instead of gliding (respawn, long lag spike)
 const RESPAWN_FALLBACK = 4;         // s: respawn locally if the server never answers
 const TETHER_SLOTS = 6;             // view.setGrapple slots (0 = you, 1.. = remote players); the server caps the room at 6
+const FOV_MIN = 75, FOV_MAX = 105, SENS_MIN = 0.5, SENS_MAX = 2;   // lobby slider ranges
 const $ = (id) => document.getElementById(id);
 const r3 = (v) => Math.round(v * 1000) / 1000;
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+const hexStr = (n) => '#' + (n >>> 0).toString(16).padStart(6, '0');
+const cosKey = (c) => c ? [c.body, c.blade, c.trail, c.color, c.glow].join('|') : '';
 const angDiff = (a, b) => { let d = (b - a) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return d; };
 const typingTarget = (e) => { const t = e.target; return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'); };
+const store = {                                                  // localStorage that never throws (private mode / blocked storage)
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
+};
 
 
 // ---- procedural audio (no files): everything is synthesised with Web Audio the moment it is needed ------------------------------------
@@ -76,7 +90,7 @@ function createAudio(toast) {                                   // toast(msg): o
   }
   for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, unlock, true);
   window.addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyM' || e.repeat) return;
+    if (e.code !== 'KeyM' || e.repeat || typingTarget(e)) return;
     muted = !muted;
     if (master) master.gain.setTargetAtTime(muted ? 0 : 0.55, ac.currentTime, 0.03);
     if (toast) toast(muted ? 'SOUND OFF  [M]' : 'SOUND ON  [M]');
@@ -140,7 +154,7 @@ function createAudio(toast) {                                   // toast(msg): o
 async function boot() {
   // ---- DOM ----------------------------------------------------------------------------------------------------------------------
   const el = { hud: $('hud'), net: $('net'), netWarn: $('netWarn'), toast: $('toast'), resume: $('resume'), xhair: $('crosshair'), gstat: $('grappleStatus'),
-               sb: $('scoreboard'), sbRows: $('sbRows'), overlay: $('overlay'), name: $('nameInput'), color: $('colorInput'),
+               sb: $('scoreboard'), sbRows: $('sbRows'), overlay: $('overlay'), name: $('nameInput'),
                play: $('playBtn'), msg: $('overlayMsg'),
                hpBox: $('hpBox'), hpNum: $('hpNum'), koNum: $('koNum'), hpFill: $('hpFill'), hpGhost: $('hpGhost'), slashFill: $('slashFill'),
                hit: $('hitmarker'), hurt: $('hurt'), feed: $('killFeed') };
@@ -152,10 +166,22 @@ async function boot() {
   hint.style.cssText = 'position:fixed;left:14px;bottom:12px;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:.06em;color:rgba(255,255,255,.72);text-shadow:0 1px 3px #000;pointer-events:none;z-index:5;white-space:nowrap';
   document.body.appendChild(hint);
 
+  // ---- saved lobby choices: loadout (cosmetics), FOV, mouse sensitivity. Applied BEFORE the scene / camera rig exist so the very first frame already uses them. -----------------
+  let cos = (() => { try { return sanitizeCosmetics(JSON.parse(store.get('pf3d.loadout'))); } catch (e) { return sanitizeCosmetics(null); } })();
+  let fov = clampN(Math.round(Number(store.get('pf3d.fov')) || CAM.fov), FOV_MIN, FOV_MAX);
+  let sens = clampN(Number(store.get('pf3d.sens')) || 1, SENS_MIN, SENS_MAX);
+  const BASE_SENS = CAM.mouseSens;
+  let view = null;
+  function applySettings() {                                // camera.js reads CAM.fov / CAM.mouseSens, so writing them here is the whole hook
+    CAM.fov = fov; CAM.mouseSens = BASE_SENS * sens;
+    if (view) { view.camera.fov = fov; view.camera.updateProjectionMatrix(); }
+  }
+  applySettings();
+
   // ---- world / scene ------------------------------------------------------------------------------------------------------------
   const ctx = await createWorld();
   const audio = createAudio((msg) => toast(msg, 1.2));
-  const view = createScene();
+  view = createScene();
   const canvas = view.renderer.domElement;
   const rig = createCameraRig(canvas);
   view.setItMarker(null);                                   // nobody is IT in this game
@@ -164,8 +190,10 @@ async function boot() {
   let lastSpawn = SPAWNS_M[0];
 
   // YOUR capsule. (Remote players have no capsule: they are puppets only, so only level geometry can be grapple-hooked.)
+  // The physics capsule keeps the standard radius; a body's radius changes its look and its server-side hit radius.
   const pv = addPlayerCapsule(ctx);
-  let me = createPlayerState();
+  const newState = () => createPlayerState(cos);            // a fresh player state carrying the equipped loadout stats
+  let me = newState();
   let localYaw = 0;                                         // the yaw your pod is DRAWN with (eased toward facing, or the slash direction during a swing)
   function faceCenter(x, z) { me.facing = Math.atan2(-x, -z); localYaw = me.facing; rig.yaw = Math.atan2(x, z); rig.pitch = 0.25; }
   placePlayer(pv, lastSpawn.x, lastSpawn.y, lastSpawn.z, false);
@@ -175,13 +203,13 @@ async function boot() {
   // ---- net state ----------------------------------------------------------------------------------------------------------------
   const serverUrl = new URLSearchParams(location.search).get('server') || undefined;   // dev: ?server=http://localhost:3000 (needs CORS_ORIGIN there)
   const socket = io(serverUrl, { transports: ['websocket', 'polling'] });
-  let myId = null, myName = '', myColor = 0x5ee6ff, myKo = 0, myHp = MELEE.maxHp, myMaxHp = MELEE.maxHp;
+  let myId = null, myName = '', myKo = 0, myHp = LOADOUTS.bodies[cos.body].hp, myMaxHp = LOADOUTS.bodies[cos.body].hp;
   let wantJoin = false, joined = false;
   let ping = 0, clockOffset = 0, bestRtt = Infinity, lastSnapT = 0;     // clockOffset: serverNow - clientNow (ms), see serverNow()
   const serverNow = () => Date.now() + clockOffset;
   const remotes = new Map();                                // id -> remote record
   const slotUsed = new Array(TETHER_SLOTS).fill(false); slotUsed[0] = true;
-  const puppetPool = new Map();                             // colour -> idle puppets (a puppet's colour is fixed, so leavers are reused by colour)
+  const puppetPool = [];                                    // idle (hidden) puppets: leavers are reused and re-skinned with setCosmetics
   let localPuppet = null;
 
   // ---- local ragdoll + fall / respawn -------------------------------------------------------------------------------------------
@@ -203,7 +231,7 @@ async function boot() {
     killLocalRagdoll();
     lastSpawn = sp;
     placePlayer(pv, sp.x, sp.y || 0, sp.z, false);
-    me = createPlayerState();                               // momentum, cooldowns, chains, grapple: all fresh
+    me = newState();                                        // momentum, cooldowns, chains, grapple: all fresh (the loadout stays)
     faceCenter(sp.x, sp.z);
     awaiting = false; respawnWait = 0; forceFall = false; tumbling = false; tumbleT = 0;
     setHp(hp === undefined ? myMaxHp : hp);
@@ -221,7 +249,7 @@ async function boot() {
     localRag = spawnRag(fallPos, fallVel, fallYaw);         // brief tumble, cosmetic only
     awaiting = true; respawnWait = 0; forceFall = false; tumbling = false; tumbleT = 0;
     placePlayer(pv, lastSpawn.x, lastSpawn.y || 0, lastSpawn.z, false);   // park the capsule safely; it stays hidden while down
-    me = createPlayerState(); me.locked = true; me.facing = fallYaw;
+    me = newState(); me.locked = true; me.facing = fallYaw;
     sendState();                                            // 'ragdoll: true' goes out at once
     if (socket.connected) socket.emit('respawnReq');
   }
@@ -239,7 +267,7 @@ async function boot() {
     if (localRag) despawnRagdoll(ctx.world, localRag);
     localRag = spawnRag(fallPos, fallVel, fallYaw);
     placePlayer(pv, lastSpawn.x, lastSpawn.y || 0, lastSpawn.z, false);     // park the capsule while the pod tumbles
-    me = createPlayerState(); me.locked = true; me.facing = fallYaw;
+    me = newState(); me.locked = true; me.facing = fallYaw;
     forceFall = false;
     if (lethal) { awaiting = true; respawnWait = 0; tumbling = false; tumbleT = 0; }
     else { tumbling = true; tumbleT = 0; }
@@ -250,7 +278,7 @@ async function boot() {
     killLocalRagdoll();
     tumbling = false; tumbleT = 0;
     placePlayer(pv, c.x, c.y - 0.35, c.z, false);           // a pod on its side has its centre 0.35 m up: the feet touch the floor at worst, a standing pod drops the last bit
-    me = createPlayerState();
+    me = newState();
     const hs = Math.hypot(v.x, v.z), k = 0.6 * Math.min(1, 14 / Math.max(hs, 1e-6));   // keep a little momentum (60 %, never above 14 m/s)
     me.vx = v.x * k; me.vz = v.z * k; me.vy = Math.max(-12, Math.min(v.y * 0.6, 8));
     me.facing = fallYaw; localYaw = fallYaw;
@@ -278,17 +306,19 @@ async function boot() {
   }
 
   // ---- remote players ----------------------------------------------------------------------------------------------------------
-  function getPuppet(color) {
-    const pool = puppetPool.get(color);
-    return pool && pool.length ? pool.pop() : view.addPuppet(color);
+  function getPuppet(c) {
+    const pu = puppetPool.pop();
+    if (pu) { pu.setCosmetics(c); return pu; }
+    return view.addPuppet(c);
   }
   function freeSlot() { for (let i = 1; i < TETHER_SLOTS; i++) if (!slotUsed[i]) { slotUsed[i] = true; return i; } return -1; }
 
   function addRemote(p) {
     if (remotes.has(p.id)) return;
+    const pc = sanitizeCosmetics(p.cosmetics || { color: p.color });
     const r = {
-      id: p.id, name: p.name, color: p.color, ko: p.ko | 0, ping: p.ping | 0,
-      puppet: getPuppet(p.color), slot: freeSlot(),
+      id: p.id, name: p.name, color: pc.color, cosKey: cosKey(pc), ko: p.ko | 0, ping: p.ping | 0,
+      puppet: getPuppet(pc), slot: freeSlot(),
       cur: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, height: p.height || m(PUPPET.height) },
       tgt: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, height: p.height || m(PUPPET.height) },
       vel: { x: 0, y: 0, z: 0 }, grappleActive: false, anchor: null, ragdoll: false, rag: null,
@@ -307,8 +337,7 @@ async function boot() {
     if (!r) return;
     killRemoteRag(r);
     r.puppet.setAttack(-1); r.puppet.setGuard(0); r.puppet.setMode('hidden');
-    if (!puppetPool.has(r.color)) puppetPool.set(r.color, []);
-    puppetPool.get(r.color).push(r.puppet);
+    puppetPool.push(r.puppet);
     if (r.slot > 0) { view.setGrapple(r.slot, null); slotUsed[r.slot] = false; }
     remotes.delete(id);
   }
@@ -325,6 +354,10 @@ async function boot() {
     if (d.ping !== undefined) r.ping = d.ping | 0;
     if (d.hp !== undefined) r.hp = d.hp;
     if (d.dead !== undefined) r.dead = !!d.dead;
+    if (d.cosmetics) {                                      // chassis / blade / trail / colours: re-skin only when something actually changed
+      const key = cosKey(d.cosmetics);
+      if (key !== r.cosKey) { r.cosKey = key; r.puppet.setCosmetics(d.cosmetics); r.color = d.cosmetics.color; }
+    }
     const flag = !!d.ragdoll;
     if (flag && !r.ragdoll) {                               // just fell: tumble where they fell
       r.ragdoll = true; r.attackT = 0;
@@ -392,7 +425,7 @@ async function boot() {
   }
   setInterval(syncClock, 2000);
 
-  function sendJoin() { socket.emit('join', { name: myName, color: myColor }); }
+  function sendJoin() { socket.emit('join', { name: myName, color: cos.color, cosmetics: cos }); }
   function setMsg(t) { el.msg.textContent = t || ''; }
   let joinTimer = 0;
 
@@ -406,16 +439,18 @@ async function boot() {
   socket.on('connect_error', () => { if (!joined && wantJoin) setMsg('Cannot reach the server, retrying...'); });
   socket.on('full', ({ max }) => {
     wantJoin = false; clearTimeout(joinTimer);
-    el.play.disabled = false; el.play.textContent = 'PLAY'; setMsg('Room is full (' + max + ' players).');
+    el.play.disabled = false; el.play.textContent = 'ENTER ARENA'; setMsg('Room is full (' + max + ' players).');
   });
-  socket.on('init', ({ id, spawn, players, serverTime, hp, maxHp }) => {
+  socket.on('init', ({ id, spawn, players, serverTime, hp, maxHp, cosmetics }) => {
     clearTimeout(joinTimer);
-    myId = id; myMaxHp = maxHp || MELEE.maxHp;
+    myId = id; myMaxHp = maxHp || LOADOUTS.bodies[cos.body].hp;
+    if (cosmetics) cos = sanitizeCosmetics(cosmetics);                 // the server's sanitized copy is the truth (same function, so normally identical)
     clockOffset = serverTime - Date.now();                             // rough until the timeSync samples refine it
     clearRemotes();
     for (const p of players) if (p.id !== id) addRemote(p);
-    if (!localPuppet) localPuppet = view.addPuppet(myColor);
+    if (!localPuppet) localPuppet = view.addPuppet(cos); else localPuppet.setCosmetics(cos);
     joined = true; lastSnapT = 0; myKo = 0;
+    preview.stop();                                                    // the lobby preview stops drawing while you play
     applyRespawn(spawn, hp === undefined ? myMaxHp : hp);
     el.overlay.style.display = 'none'; setMsg('');
     clearInput(true);
@@ -452,7 +487,7 @@ async function boot() {
     row.className = 'kf' + (k.killerId === myId || k.victimId === myId ? ' me' : '') + (k.cause === 'void' ? ' void' : '');
     const who = (name, color) => {
       const nm = document.createElement('span'); nm.className = 'nm';
-      const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = '#' + (color >>> 0).toString(16).padStart(6, '0');
+      const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = hexStr(color);
       const t = document.createElement('span'); t.textContent = name;
       nm.append(sw, t); return nm;
     };
@@ -474,7 +509,7 @@ async function boot() {
     if (targetId === myId) {                                         // (Phase-Dodge and perfect parries never reach here: the server answers those with 'dodged' / 'parried')
       setHp(hp); flashHurt(); audio.play('hurt', 0.55 + 0.45 * power);
       if (!awaiting && !tumbling) {
-        const heavy = Math.hypot(knockVec.x, knockVec.z) >= m(MELEE.tumbleKnock);
+        const heavy = Math.hypot(knockVec.x, knockVec.z) >= m(MELEE.tumbleKnock);   // knockVec already carries this body's knockResist (server)
         if (kill || heavy) { startTumble(knockVec, kill); shakeAmp = Math.max(shakeAmp, JUICE.shakeHurt); }   // heavy hit / KO: the pod tumbles
         else applyKnockback(me, knockVec.x, knockVec.y, knockVec.z);     // light hit: a stagger + knockback under normal gravity
       }
@@ -539,16 +574,89 @@ async function boot() {
   function startFlare(col, glow, glow2, dur = PARRY.flareTime) { dodgeFlashT = flashDur = dur; flashCol = col; flashGlow = glow; flashGlow2 = glow2; }   // crosshair flare (dodge / parry)
   function setHp(h) { myHp = Math.max(0, Math.min(myMaxHp, Number(h) || 0)); }
 
-  // ---- join overlay ----------------------------------------------------------------------------------------------------------------
-  try { el.name.value = localStorage.getItem('pf3d.name') || ''; } catch (e) { /* storage blocked */ }
-  try { el.color.value = localStorage.getItem('pf3d.color') || '#' + Math.floor(0x404040 + Math.random() * 0xa0a0a0).toString(16).padStart(6, '0'); } catch (e) { /* ignore */ }
+  // ================================================================ LOADOUT LOBBY ================================================================
+  const preview = createPreviewRenderer($('previewCanvas'), cos);
+  preview.start();
+  const lobby = {
+    perk: $('perk'), stats: $('stats'), pname: $('previewName'),
+    fov: $('fovInput'), fovVal: $('fovVal'), sens: $('sensInput'), sensVal: $('sensVal'),
+  };
+  const GROUPS = [['bodies', 'body'], ['blades', 'blade'], ['trails', 'trail']];     // LOADOUTS table -> cosmetics field
+  const segButtons = { bodies: [], blades: [], trails: [] };
+  const swatchButtons = { color: [], glow: [] };
+
+  // stat bars: each returns { pct 0..100, text }. Reference values are chosen so the strongest option of each stat sits near the top of its bar.
+  const STAT_DEFS = [
+    ['HP',         (s) => ({ pct: s.body.hp / 125 * 100, text: String(s.body.hp) })],
+    ['MOBILITY',   (s) => { const v = s.body.speedMult / Math.sqrt(s.body.dashCdMult) * Math.sqrt(s.blade.lungeMult); return { pct: v / 1.3 * 100, text: 'x' + v.toFixed(2) }; }],
+    ['BLADE REACH', (s) => { const v = MELEE.reach * SCALE * s.blade.reachMult; return { pct: s.blade.reachMult / 1.2 * 100, text: v.toFixed(1) + ' m' }; }],
+    ['SWING SPEED', (s) => { const v = 1 / (MELEE.cooldown * s.blade.cdMult); return { pct: v / 2.6 * 100, text: v.toFixed(1) + '/s' }; }],
+    ['KNOCKBACK',  (s) => ({ pct: s.blade.knockMult / 1.3 * 100, text: 'x' + s.blade.knockMult.toFixed(2) })],
+  ];
+  const statRows = STAT_DEFS.map(([label]) => {
+    const row = document.createElement('div'); row.className = 'stat';
+    const name = document.createElement('span'); name.textContent = label;
+    const bar = document.createElement('div'); bar.className = 'bar'; const fill = document.createElement('i'); bar.appendChild(fill);
+    const out = document.createElement('output');
+    row.append(name, bar, out); lobby.stats.appendChild(row);
+    return { fill, out };
+  });
+
+  function persistLoadout() { store.set('pf3d.loadout', JSON.stringify(cos)); }
+  function refreshLobby() {
+    for (const [group, field] of GROUPS) for (const b of segButtons[group]) b.classList.toggle('sel', b.dataset.key === cos[field]);
+    for (const b of swatchButtons.color) b.classList.toggle('sel', Number(b.dataset.val) === cos.color);
+    for (const b of swatchButtons.glow) b.classList.toggle('sel', Number(b.dataset.val) === cos.glow);
+    const st = loadoutStats(cos);
+    STAT_DEFS.forEach(([, fn], i) => { const r = fn(st); statRows[i].fill.style.width = clampN(r.pct, 4, 100).toFixed(0) + '%'; statRows[i].out.textContent = r.text; });
+    lobby.perk.replaceChildren();
+    for (const [label, text] of [[st.body.name, st.body.desc], [st.blade.name, st.blade.desc]]) {
+      const line = document.createElement('div'), b = document.createElement('b');
+      b.textContent = label + ': '; line.append(b, document.createTextNode(text)); lobby.perk.appendChild(line);
+    }
+    lobby.pname.replaceChildren();
+    const pb = document.createElement('b'); pb.textContent = (st.body.name + ' / ' + st.blade.name).toUpperCase();
+    lobby.pname.append(pb, document.createTextNode('  ' + LOADOUTS.trails[cos.trail].name.toUpperCase()));
+    preview.setCosmetics(cos);
+    persistLoadout();
+  }
+
+  for (const [group, field] of GROUPS) {                    // segmented selectors (chassis / blade / trail), built from the LOADOUTS table
+    const host = $(group + 'Opts');
+    for (const [key, def] of Object.entries(LOADOUTS[group])) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = def.short; b.dataset.key = key; b.title = def.name + ' - ' + def.desc;
+      b.addEventListener('click', () => { cos[field] = key; refreshLobby(); });
+      host.appendChild(b); segButtons[group].push(b);
+    }
+  }
+  for (const [host, list, field, kind] of [[$('armorSwatches'), ARMOR_SWATCHES, 'color', 'color'], [$('glowSwatches'), GLOW_SWATCHES, 'glow', 'glow']]) {
+    for (const val of list) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.val = String(val); b.style.background = hexStr(val); b.title = hexStr(val).toUpperCase(); b.setAttribute('aria-label', hexStr(val));
+      b.addEventListener('click', () => { cos[field] = val; refreshLobby(); });
+      host.appendChild(b); swatchButtons[kind].push(b);
+    }
+  }
+  lobby.fov.value = String(fov); lobby.fovVal.textContent = fov + '\u00b0';
+  lobby.sens.value = String(sens); lobby.sensVal.textContent = sens.toFixed(2) + 'x';
+  lobby.fov.addEventListener('input', () => {
+    fov = clampN(Math.round(Number(lobby.fov.value)) || FOV_MIN, FOV_MIN, FOV_MAX);
+    lobby.fovVal.textContent = fov + '\u00b0'; store.set('pf3d.fov', String(fov)); applySettings();
+  });
+  lobby.sens.addEventListener('input', () => {
+    sens = clampN(Number(lobby.sens.value) || 1, SENS_MIN, SENS_MAX);
+    lobby.sensVal.textContent = sens.toFixed(2) + 'x'; store.set('pf3d.sens', String(sens)); applySettings();
+  });
+  el.name.value = store.get('pf3d.name') || '';
+  refreshLobby();
 
   function play() {
     if (el.play.disabled) return;
     myName = el.name.value.trim().slice(0, 16) || 'Player';
-    myColor = parseInt(el.color.value.slice(1), 16);
-    if (!Number.isInteger(myColor)) myColor = 0x5ee6ff;
-    try { localStorage.setItem('pf3d.name', el.name.value.trim()); localStorage.setItem('pf3d.color', el.color.value); } catch (e) { /* ignore */ }
+    cos = sanitizeCosmetics(cos);
+    store.set('pf3d.name', el.name.value.trim()); persistLoadout();
+    applySettings();
     el.play.disabled = true; el.play.textContent = 'JOINING...'; setMsg('');
     try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ }   // must run inside the click / key gesture
     wantJoin = true;
@@ -556,7 +664,7 @@ async function boot() {
     clearTimeout(joinTimer);
     joinTimer = setTimeout(() => {
       if (joined) return;
-      el.play.disabled = false; el.play.textContent = 'PLAY'; setMsg('No answer from the server. Try again.');
+      el.play.disabled = false; el.play.textContent = 'ENTER ARENA'; setMsg('No answer from the server. Try again.');
     }, 10000);
   }
   el.play.addEventListener('click', play);
@@ -630,13 +738,13 @@ async function boot() {
   // ---- HUD ------------------------------------------------------------------------------------------------------------------------
   let netT = 0, boardT = 0, xhairText = '';
   function renderBoard() {
-    const rows = [{ name: myName, color: myColor, ko: myKo, ping: Math.round(ping), me: true }];
+    const rows = [{ name: myName, color: cos.color, ko: myKo, ping: Math.round(ping), me: true }];
     for (const r of remotes.values()) rows.push({ name: r.name, color: r.color, ko: r.ko, ping: r.ping, me: false });
     rows.sort((a, b) => b.ko - a.ko || a.name.localeCompare(b.name));
     el.sbRows.replaceChildren(...rows.map((p) => {
       const row = document.createElement('div'); row.className = 'row' + (p.me ? ' me' : '');
       const nm = document.createElement('span'); nm.className = 'nm';
-      const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = '#' + p.color.toString(16).padStart(6, '0');
+      const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = hexStr(p.color);
       const label = document.createElement('span'); label.textContent = p.name;
       nm.append(sw, label);
       const ko = document.createElement('span'); ko.className = 'n'; ko.textContent = String(p.ko);
@@ -679,7 +787,8 @@ async function boot() {
         el.hpBox.classList.toggle('mid', f <= 0.6 && f > 0.3); el.hpBox.classList.toggle('low', f <= 0.3);
       }
       const ko = 'KO ' + myKo; if (el.koNum.textContent !== ko) el.koNum.textContent = ko;
-      el.slashFill.style.transform = 'scaleX(' + (1 - Math.max(0, Math.min(1, hs.attackCd / MELEE.cooldown))).toFixed(3) + ')';   // slash cooldown line fills while the blade recharges
+      const slashCd = MELEE.cooldown * hs.loadout.blade.cdMult;      // the equipped blade's swing cooldown
+      el.slashFill.style.transform = 'scaleX(' + (1 - Math.max(0, Math.min(1, hs.attackCd / slashCd))).toFixed(3) + ')';   // slash cooldown line fills while the blade recharges
     }
 
     const gtxt = !joined ? '' : hs.grappleActive ? 'HOOKED' : hs.grappleCd > 0 ? 'GRAPPLE ' + hs.grappleCd.toFixed(1) + 's' : 'GRAPPLE READY';
@@ -720,7 +829,7 @@ async function boot() {
         localPuppet.setYaw(localYaw);
         localPuppet.setAttack(swinging ? Math.min(0.999, (MELEE.attackTime - me.attackT + acc) / MELEE.attackTime) : -1, me.attackType);
         localPuppet.setGuard(me.parryT > 0 ? (me.parryElapsed <= PARRY.perfectWindow ? 2 : 1) : 0);
-        localPuppet.setSpeed(Math.hypot(me.vx, me.vz) / SCALE);            // blade charge glow + streak follow your horizontal speed
+        localPuppet.setSpeed(Math.hypot(me.vx, me.vz) / SCALE);            // blade charge glow + speed trail follow your horizontal speed
         const L = me.dodgeT > 0 ? leanTarget(me.dashX, me.dashZ, true) : leanTarget(me.vx, me.vz, false);   // lean into the run, fully into a dodge
         localPuppet.setLean(L.x, L.z);
       }

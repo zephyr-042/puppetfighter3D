@@ -1,10 +1,14 @@
 // src/render/scene.js
 // RENDER (1/2): the Three.js renderer, lights, the District map (floor slabs with rim trims, boxes, pillars, ramp wedges),
-// and one puppet per player: a SINGLE armoured pod (satin-dark capsule, emissive chest + visor rings, squashes while sliding) with a floating
-// energy blade hovering off its right side that sweeps a 140 degree slash with a glowing crescent trail while `attackP` runs (setAttack). The pod is
-// speed-charged (blade glow 0.6 -> 2.4 and a longer glow streak as horizontal speed climbs 300 -> 760 units / s, i.e. toward the full 75 damage slash) and leans up to 0.22 rad into its
-// movement / dodge direction. The pod is also the ragdoll: when the pod tumbles, physics/ragdoll.js drives this very same `pod` group (one rigid capsule, no limbs), so nothing ever shape-shifts.
-// Also the red "IT" cone marker and the glowing grapple tether (setGrapple).
+// and one puppet per player: a SINGLE armoured pod with a floating energy blade hovering off its right side that sweeps a 140 degree slash with a glowing crescent trail
+// while `attackP` runs (setAttack). The pod is speed-charged (blade glow 0.6 -> 2.4 as horizontal speed climbs 300 -> 760 units / s) and leans up to 0.22 rad into its movement / dodge
+// direction. The pod is also the ragdoll: when the pod tumbles, physics/ragdoll.js drives this very same `pod` group (one rigid body, no limbs), so nothing ever shape-shifts.
+// LOADOUT COSMETICS (src/config.js LOADOUTS): every puppet is built from a `cosmetics` object { body, blade, trail, color, glow } (setCosmetics re-skins it in place):
+//   chassis  pod = sleek capsule | monolith = beveled hex prism with vertical energy slits | interceptor = faceted tapered spindle hull
+//   blade    katana = slim long | cleaver = wide angular broadsword | fang = compact reverse-curve dagger
+//   trail    aura = the blade edge brightens / widens with speed (nothing grows backward from the hilt) | wings = twin side contrails above 450 units / s | dual = a second blade ignites out of the hilt
+//   color = armour tint, glow = energy colour (blade, core rings, trails)
+// createPreviewRenderer(canvas, cosmetics) renders a live turntable puppet (the lobby preview) on its own canvas.
 // LOOK: bright, crisp, sunlit architecture (Mirror's Edge / War Games daylight). ~85 % calm neutral limestone / slate / concrete, ~15 % runner-vision accents. A clear morning sky
 // gradient, bright horizon mist, balanced daylight (cool hemisphere fill + a warm-white sun high in the sky) and PROCEDURAL surface textures generated once at startup (warm
 // poured-concrete floor with expansion seams, brushed panel texture on every box / ramp). Runner-vision accents are PAINTED bands: crimson-terracotta strips on every wall-run panel,
@@ -13,11 +17,11 @@
 // suspended over a real sunlit city.
 // Meshes are built from the same map data and helpers (game/maps.js) as the physics colliders, so they always match.
 // Accent bands are collected into a handful of InstancedMesh batches (one draw call per colour / shape, no shadows) to keep District at 60+ FPS.
-// The slash trail and the dive-slam shockwave use NORMAL blending (additive washes out on the bright floor); the speed streak and guard barrier stay additive.
+// The slash trail and the dive-slam shockwave use NORMAL blending (additive washes out on the bright floor); the speed trails and guard barrier stay additive.
 // Loads after: config.js, game/maps.js
 
 import * as THREE from 'three';
-import { m, PUPPET, CAM, MAP, JUICE } from '../config.js';
+import { m, PUPPET, CAM, MAP, JUICE, LOADOUTS, sanitizeCosmetics } from '../config.js';
 import DISTRICT_MAP, { PALETTE, floorSlabs, rampSpan, boxSpan } from '../game/maps.js';
 
 // ---- look tuning (everything the daylight mood depends on lives here) --------------------------------------------------------
@@ -134,22 +138,27 @@ export function buildRampGeometry(r) {
 }
 
 // ---- puppets ---------------------------------------------------------------------------------------------------------------
-// ONE armoured pod per player. Geometry is shared by every puppet; each puppet owns five materials: satin-dark armour tinted with the player colour,
-// an emissive "energy core" in the pure player colour (chest + visor rings), the glowing blade, its white-hot edge, and the additive slash trail.
+// ONE armoured pod per player. Geometry (chassis + blade silhouettes) is cached per type and shared; each puppet owns its materials: satin-dark armour tinted with the armour colour,
+// an emissive "energy core" in the glow colour (rings / slits), the glowing blade, its white-hot edge, and the additive speed trails + the normal-blended slash trail.
 // Hierarchy:  pod (origin = pod CENTRE; position / quaternion driven by setFeet + setYaw, or by ragdoll.js while tumbling)
-//               └ mount (origin = FEET: y = -height / 2)  ├ body capsule, chest ring, visor ring   ├ bladeRig (hilt + blade + edge)   └ trail crescent
-// Pod-local axes: +Z = the way the pod faces, -X = its right side. The faceless capsule and its rings are rotation-symmetric; only the blade shows the facing.
+//               └ mount (origin = FEET: y = -height / 2)  ├ body, chest ring, visor ring, slits   ├ bladeRig (hilt + blade + edge + aura + dual tail)   ├ wings   └ trail crescent
+// Pod-local axes: +Z = the way the pod faces, -X = its right side. The chassis are rotation-symmetric; only the blade shows the facing.
 const ARMOR_DARKEN = 0.5, CORE_EMISSIVE = 0.65, BLADE_EMISSIVE = 2.2, FLASH_TIME = 0.18;
 const DARK_STEEL = new THREE.Color(0x10141b), WHITE = new THREE.Color(0xffffff), Y_AXIS = new THREE.Vector3(0, 1, 0);
 
 // Floating energy blade (metres, mount / feet space). The hilt hovers at `pivot` = off the RIGHT side (x -0.55), shoulder height (y 1.05), slightly forward (z 0.2).
 // Idle: tilted up and a little outward, with a slow bob. Slash: the hilt orbits the pod's vertical axis (radius = hypot(pivot.x, pivot.z)) through a 140 degree
 // arc, right -> left across the front, blade pointing radially outward; the arc STARTS exactly at the idle pivot, so the wind-up never jumps.
-const BLADE = { len: 1.5, back: 0.22, half: 0.065, thick: 0.035, pivot: [-0.55, 1.05, 0.2], idlePitch: -1.0, idleYaw: -0.25 };
+const BLADE = { back: 0.22, thick: 0.035, pivot: [-0.55, 1.05, 0.2], idlePitch: -1.0, idleYaw: -0.25 };
+const BLADE_STYLES = {                                                   // per-blade silhouette size (metres)
+  katana:  { len: 1.5,  half: 0.065 },
+  cleaver: { len: 1.62, half: 0.17 },
+  fang:    { len: 1.0,  half: 0.1 },
+};
 const ORBIT_R = Math.hypot(BLADE.pivot[0], BLADE.pivot[2]);
 const ARC_HALF = THREE.MathUtils.degToRad(70);                           // 2 x 70 = the 140 degree slash arc
 // slash timeline over attackP in 0..1 (attackP = 1 - attackT / MELEE.attackTime): wind-up, sweep, recovery
-const SLASH = { p0: 0.12, p1: 0.62, trailSegs: 28, trailOut: ORBIT_R + BLADE.len, trailMax: 1.1, trailMin: 0.1, trailTail: 0.7, trailFade: 0.25 };
+const SLASH = { p0: 0.12, p1: 0.62, trailSegs: 28, trailMax: 1.1, trailMin: 0.1, trailTail: 0.7, trailFade: 0.25 };
 
 // guard stance (Slice M2): the blade hovers across the FRONT of the pod, pointing along pod-local +X; the energy barrier is a curved shield panel in front
 const GUARD = { x: -0.7, y: 1.05, z: 0.62, yaw: Math.PI / 2, arc: Math.PI * 0.85, r: 0.95, h: 1.55, blue: new THREE.Color(0x4d8dff), cyan: new THREE.Color(0x00f5d4), ease: 18, colEase: 28 };
@@ -160,10 +169,17 @@ const _yawQ = new THREE.Quaternion(), _tiltQ = new THREE.Quaternion(), _axis = n
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-let capsuleGeo = null, ringGeo = null, bladeGeo = null;
-function bladeShape(lenK, halfK) {                                       // blade silhouette in the (length, width) plane: a long lens with a pointed tip
-  const L = BLADE.len * lenK, w = BLADE.half * halfK, sh = new THREE.Shape();
-  sh.moveTo(-BLADE.back, -w * 0.55); sh.lineTo(L * 0.78, -w); sh.lineTo(L, 0); sh.lineTo(L * 0.78, w); sh.lineTo(-BLADE.back, w * 0.55); sh.closePath();
+// blade silhouette in the (length, width) plane for each blade type; lenK / halfK rescale it (edge line, aura)
+function bladeShape(type, lenK, halfK) {
+  const st = BLADE_STYLES[type] || BLADE_STYLES.katana, L = st.len * lenK, w = st.half * halfK, b = BLADE.back, sh = new THREE.Shape();
+  if (type === 'cleaver') {                                              // wide angular broadsword: flat spine, chopped diagonal tip
+    sh.moveTo(-b, -w * 0.45); sh.lineTo(L * 0.12, -w); sh.lineTo(L * 0.8, -w); sh.lineTo(L, -w * 0.12); sh.lineTo(L * 0.92, w * 0.95); sh.lineTo(L * 0.12, w); sh.lineTo(-b, w * 0.45);
+  } else if (type === 'fang') {                                          // compact reverse-style dagger: the belly swells on one side and the tip hooks back
+    sh.moveTo(-b, -w * 0.5); sh.lineTo(L * 0.25, -w); sh.lineTo(L * 0.7, -w * 0.62); sh.lineTo(L, w * 0.2); sh.lineTo(L * 0.58, w * 0.18); sh.lineTo(L * 0.2, w * 0.6); sh.lineTo(-b, w * 0.5);
+  } else {                                                               // katana: a long slim lens with a pointed tip
+    sh.moveTo(-b, -w * 0.55); sh.lineTo(L * 0.78, -w); sh.lineTo(L, 0); sh.lineTo(L * 0.78, w); sh.lineTo(-b, w * 0.55);
+  }
+  sh.closePath();
   return sh;
 }
 function extrudeBlade(shape, thick) {                                    // thickness across X, length along +Z, width along Y
@@ -172,33 +188,63 @@ function extrudeBlade(shape, thick) {                                    // thic
   g.rotateY(-Math.PI / 2);                                               // (x, y, z) -> (-z, y, x): length x becomes +Z, thickness z becomes X
   return g;
 }
-function getGeos() {
-  if (!capsuleGeo) {
-    const radius = m(PUPPET.radius), total = m(PUPPET.height);
-    capsuleGeo = new THREE.CapsuleGeometry(radius, total - 2 * radius, 6, 14);
-    ringGeo = {
-      chest: new THREE.TorusGeometry(radius + 0.005, 0.032, 8, 28).rotateX(Math.PI / 2),
-      visor: new THREE.TorusGeometry(radius + 0.005, 0.02, 8, 28).rotateX(Math.PI / 2)
-    };
-    bladeGeo = {
-      blade: extrudeBlade(bladeShape(1, 1), BLADE.thick),
-      edge: extrudeBlade(bladeShape(0.96, 0.3), BLADE.thick * 1.7),      // white-hot core line, a touch thicker so it shows through both faces
-      hilt: new THREE.CylinderGeometry(0.05, 0.065, 0.26, 12).rotateX(Math.PI / 2).translate(0, 0, -BLADE.back + 0.02),
-      guard: new THREE.TorusGeometry(0.1, 0.018, 8, 22).translate(0, 0, 0.03),
-      streak: new THREE.ConeGeometry(0.05, 1, 10, 1, true).rotateX(-Math.PI / 2)   // unit-long comet tail: base at +Z (the hilt), tip trailing toward -Z
-    };
+
+// Shared (never disposed) geometry caches
+let sharedGeo = null;
+const bladeCache = new Map(), bodyCache = new Map();
+function getShared() {
+  if (!sharedGeo) sharedGeo = {
+    hilt: new THREE.CylinderGeometry(0.05, 0.065, 0.26, 12).rotateX(Math.PI / 2).translate(0, 0, -BLADE.back + 0.02),
+    guard: new THREE.TorusGeometry(0.1, 0.018, 8, 22).translate(0, 0, 0.03),
+    streak: new THREE.ConeGeometry(0.05, 1, 10, 1, true).rotateX(-Math.PI / 2),   // unit-long ribbon: base at +Z, tip trailing toward -Z
+    slit: new THREE.BoxGeometry(0.05, 1, 0.035),
+  };
+  return sharedGeo;
+}
+function getBlade(type) {
+  if (!bladeCache.has(type)) bladeCache.set(type, {
+    blade: extrudeBlade(bladeShape(type, 1, 1), BLADE.thick),
+    edge: extrudeBlade(bladeShape(type, 0.96, 0.3), BLADE.thick * 1.7),   // white-hot core line, a touch thicker so it shows through both faces
+    aura: extrudeBlade(bladeShape(type, 1.02, 1.7), BLADE.thick * 1.4),   // Edge Surge plasma sheath (scaled in width by speed; never longer than the blade)
+  });
+  return bladeCache.get(type);
+}
+// Chassis geometry, all centred on the origin (like the capsule), total 1.8 m tall. chestF / visorF = ring heights as a fraction of the height; the ring geometries match the hull radius there.
+function getBody(type) {
+  if (bodyCache.has(type)) return bodyCache.get(type);
+  const total = m(PUPPET.height), R = m(LOADOUTS.bodies[type].radius);
+  const ring = (r, tube, segs) => new THREE.TorusGeometry(r, tube, 8, segs).rotateX(Math.PI / 2);
+  let out;
+  if (type === 'monolith') {                                              // beveled 6-sided hexagonal prism (the energy slits are separate meshes)
+    const rr = R - 0.05, sh = new THREE.Shape();
+    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; if (k === 0) sh.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); else sh.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+    sh.closePath();
+    const bt = 0.05, geo = new THREE.ExtrudeGeometry(sh, { depth: total - 2 * bt, bevelEnabled: true, bevelThickness: bt, bevelSize: 0.05, bevelSegments: 1, steps: 1 });
+    geo.rotateX(-Math.PI / 2); geo.translate(0, bt - total / 2, 0);
+    out = { geo, chest: ring(R + 0.02, 0.03, 6), visor: ring(R + 0.02, 0.02, 6), chestF: 0.34, visorF: 0.84, slits: true };
+  } else if (type === 'interceptor') {                                    // tapered diamond / spindle hull: 8 flat facets
+    const prof = [[0, 0], [0.3, 0.06], [0.72, 0.3], [1, 0.52], [0.7, 0.8], [0.3, 0.94], [0, 1]];
+    const geo = new THREE.LatheGeometry(prof.map(([rf, yf]) => new THREE.Vector2(R * rf, yf * total)), 8);
+    geo.translate(0, -total / 2, 0);
+    out = { geo, chest: ring(R * 0.85 + 0.015, 0.026, 8), visor: ring(R * 0.81 + 0.015, 0.018, 8), chestF: 0.4, visorF: 0.7, slits: false };
+  } else {                                                                // sleek capsule
+    const cyl = Math.max(total - 2 * R, 0);
+    out = { geo: new THREE.CapsuleGeometry(R, cyl, 6, 14), chest: ring(R + 0.005, 0.032, 28), visor: ring(R + 0.005, 0.02, 28),
+            chestF: (R + 0.42 * cyl) / total, visorF: (R + 0.86 * cyl) / total, slits: false };
   }
-  return { capsuleGeo, ringGeo, bladeGeo };
+  out.R = R;
+  bodyCache.set(type, out);
+  return out;
 }
 
-// Crescent slash trail: one flat ribbon in the horizontal plane, tapering to points at both ends. The vertex colours carry the player's colour and a per-vertex
-// ALPHA that update() rewrites while a swing runs, so the crescent is "drawn" behind the blade and fades out. Outer edge bright, inner edge soft.
-function makeTrail(color) {
+// Crescent slash trail: one flat ribbon in the horizontal plane, tapering to points at both ends. The vertex colours carry the glow colour and a per-vertex
+// ALPHA that update() rewrites while a swing runs, so the crescent is "drawn" behind the blade and fades out. Outer edge bright, inner edge soft. `out` = outer radius (hilt orbit + blade length).
+function makeTrail(color, out) {
   const n = SLASH.trailSegs, pos = new Float32Array((n + 1) * 2 * 3), col = new Float32Array((n + 1) * 2 * 4), idx = [];
   for (let i = 0; i <= n; i++) {
     const u = i / n, th = ARC_HALF - 2 * ARC_HALF * u;                    // u = 0 right end of the arc, u = 1 left end (the blade sweeps right -> left)
     const w = SLASH.trailMin + (SLASH.trailMax - SLASH.trailMin) * Math.pow(Math.sin(Math.PI * u), 0.8);
-    const sx = -Math.sin(th), sz = Math.cos(th), ro = SLASH.trailOut, ri = ro - w;
+    const sx = -Math.sin(th), sz = Math.cos(th), ro = out, ri = ro - w;
     pos.set([sx * ro, 0, sz * ro, sx * ri, 0, sz * ri], i * 6);
     for (let k = 0; k < 2; k++) col.set([color.r, color.g, color.b, 0], (i * 2 + k) * 4);
     if (i < n) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
@@ -211,41 +257,64 @@ function makeTrail(color) {
 }
 
 // One puppet = one pod. API (all metres / radians):
+//   setCosmetics({ body, blade, trail, color, glow })                    - re-skin (chassis, blade, trail, colours); safe to call any time
 //   setFeet(x, y, z), setHeight(h) (slide squash), setYaw(a)         - normal play (pod stands on its feet, `pod` follows)
-//   setSpeed(units / s)  horizontal speed -> blade charge glow + streak;   setLean(x, z)  target lean (world-space, |l| <= JUICE.tiltMax rad, the pod leans toward +l, pivoting about its FEET, eased)
+//   setSpeed(units / s)  horizontal speed -> blade charge glow + speed trail;   setLean(x, z)  target lean (world-space, |l| <= JUICE.tiltMax rad, the pod leans toward +l, pivoting about its FEET, eased)
 //   setMode('pod' | 'ragdoll' | 'hidden')                              - 'ragdoll': ragdoll.js drives `pod` (syncRagdollMeshes(rag, puppet.pod, out)); setFeet / setYaw are then not called
 //   setGuard(0 | 1 | 2)  parry guard: 0 = down, 1 = regular block (soft blue barrier), 2 = PERFECT parry window (bright cyan); the blade snaps horizontally in front of the pod
 //   setAttack(p, type)  p in 0..1 = swing progress (1 - attackT / MELEE.attackTime), -1 = no swing; type 'uppercut' = the vertical, rolled low -> high sweep (Slice M3), anything else the horizontal slash;   flash(power)  hit flash;   update(dt)  called by view.update(dt)
-function createPuppet(scene, color) {
-  const { capsuleGeo, ringGeo, bladeGeo } = getGeos();
-  const total = m(PUPPET.height), radius = m(PUPPET.radius), cyl = Math.max(total - 2 * radius, 0);
-  const base = new THREE.Color(color);
-  const armor = new THREE.MeshStandardMaterial({ color: base.clone().lerp(DARK_STEEL, ARMOR_DARKEN), roughness: 0.35, metalness: 0.25 });
-  const core = new THREE.MeshStandardMaterial({ color: base, emissive: base, emissiveIntensity: CORE_EMISSIVE, roughness: 0.3, metalness: 0.1 });
-  const bladeMat = new THREE.MeshStandardMaterial({ color: base.clone().multiplyScalar(0.3), emissive: base, emissiveIntensity: BLADE_EMISSIVE, roughness: 0.3, metalness: 0.1 });
-  const edgeCol = base.clone().lerp(WHITE, 0.8), edgeMat = new THREE.MeshBasicMaterial({ color: edgeCol.clone(), toneMapped: false });
-  const streakMat = new THREE.MeshBasicMaterial({ color: base.clone().lerp(WHITE, 0.35), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false });
+function createPuppet(scene, cosmetics) {
+  const sg = getShared();
+  const cos0 = sanitizeCosmetics(cosmetics), bp0 = getBody(cos0.body), bg0 = getBlade(cos0.blade);
+  const total = m(PUPPET.height);
+  const armor = new THREE.MeshStandardMaterial({ color: 0x555a66, roughness: 0.35, metalness: 0.25 });
+  const core = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: CORE_EMISSIVE, roughness: 0.3, metalness: 0.1 });
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xffffff, emissiveIntensity: BLADE_EMISSIVE, roughness: 0.3, metalness: 0.1 });
+  const edgeCol = new THREE.Color(1, 1, 1), edgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+  const addMat = () => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false });
+  const auraMat = addMat(), wingMat = addMat();
   const trailMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide, toneMapped: false, fog: false });   // normal blending: reads in daylight
 
   const pod = new THREE.Group(), mount = new THREE.Group();
   pod.add(mount);
-  const body = new THREE.Mesh(capsuleGeo, armor);
+  const body = new THREE.Mesh(bp0.geo, armor);
   body.position.y = total / 2;
   body.castShadow = true;
   mount.add(body);
-  const chest = new THREE.Mesh(ringGeo.chest, core), visor = new THREE.Mesh(ringGeo.visor, core);   // energy core + visor ring: lit in the dark, readable in shadow
+  const chest = new THREE.Mesh(bp0.chest, core), visor = new THREE.Mesh(bp0.visor, core);   // energy core + visor ring: lit in the dark, readable in shadow
   mount.add(chest); mount.add(visor);
+  // Hex Monolith: six vertical energy slits, one on each flat face (a group squashed with the body)
+  const slitGroup = new THREE.Group(); mount.add(slitGroup);
+  {
+    const MR = m(LOADOUTS.bodies.monolith.radius), ap = MR * 0.866 + 0.012;
+    for (let k = 0; k < 6; k++) {
+      const th = Math.PI / 6 + k * Math.PI / 3, ox = Math.cos(th), oz = -Math.sin(th);
+      const s = new THREE.Mesh(sg.slit, core);
+      s.scale.y = total * 0.5; s.position.set(ox * ap, 0, oz * ap); s.rotation.y = Math.atan2(ox, oz);
+      slitGroup.add(s);
+    }
+  }
 
-  // floating energy blade: hilt + guard ring (dark steel / core), blade body (emissive) and a white-hot edge. Nothing holds it: it hovers.
+  // floating energy blade: hilt + guard ring (dark steel / core), blade body (emissive), a white-hot edge, the Edge Surge aura sheath and the Dual Overdrive tail. Nothing holds it: it hovers.
   const bladeRig = new THREE.Group();
-  bladeRig.add(new THREE.Mesh(bladeGeo.hilt, armor));
-  bladeRig.add(new THREE.Mesh(bladeGeo.guard, core));
-  bladeRig.add(new THREE.Mesh(bladeGeo.blade, bladeMat));
-  bladeRig.add(new THREE.Mesh(bladeGeo.edge, edgeMat));
-  const streak = new THREE.Mesh(bladeGeo.streak, streakMat);              // speed glow trail: streams back from the hilt when the blade is charged (JUICE.streakFrom)
-  streak.visible = false; streak.frustumCulled = false;
-  bladeRig.add(streak);
+  bladeRig.add(new THREE.Mesh(sg.hilt, armor));
+  bladeRig.add(new THREE.Mesh(sg.guard, core));
+  const blade = new THREE.Mesh(bg0.blade, bladeMat), edge = new THREE.Mesh(bg0.edge, edgeMat);
+  bladeRig.add(blade); bladeRig.add(edge);
+  const aura = new THREE.Mesh(bg0.aura, auraMat);                         // Edge Surge: widens along the edge only (the length never grows, nothing spikes backward from the hilt)
+  aura.visible = false; aura.frustumCulled = false; aura.renderOrder = 3;
+  bladeRig.add(aura);
+  const tail = new THREE.Group();                                         // Dual Overdrive: a second blade out of the back of the hilt, pointing -Z
+  tail.rotation.y = Math.PI; tail.visible = false;
+  const tailBlade = new THREE.Mesh(bg0.blade, bladeMat), tailEdge = new THREE.Mesh(bg0.edge, edgeMat);
+  tail.add(tailBlade); tail.add(tailEdge);
+  bladeRig.add(tail);
   mount.add(bladeRig);
+
+  // Thruster Contrails: two ribbons from the pod's sides, streaming behind it (above JUICE.wingFrom units / s)
+  const wingL = new THREE.Mesh(sg.streak, wingMat), wingR = new THREE.Mesh(sg.streak, wingMat);
+  for (const w of [wingL, wingR]) { w.visible = false; w.frustumCulled = false; w.renderOrder = 3; mount.add(w); }
+  wingL.rotation.y = -0.12; wingR.rotation.y = 0.12;
 
   // guard barrier: a translucent curved panel in front of the pod (open cylinder segment, centred on +Z), additive glow, only visible while the guard is up
   const guardMat = new THREE.MeshBasicMaterial({ color: GUARD.blue.clone(), transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false });
@@ -254,8 +323,8 @@ function createPuppet(scene, color) {
   guardMesh.visible = false; guardMesh.frustumCulled = false; guardMesh.renderOrder = 3;
   mount.add(guardMesh);
 
-  const tc = base.clone().lerp(WHITE, 0.12);
-  const trailGeo = makeTrail(tc), trailCol = trailGeo.getAttribute('color'), trail = new THREE.Mesh(trailGeo, trailMat);
+  const trail = new THREE.Mesh(makeTrail(new THREE.Color(1, 1, 1), ORBIT_R + BLADE_STYLES.katana.len), trailMat);
+  let trailCol = trail.geometry.getAttribute('color');
   trail.visible = false; trail.frustumCulled = false; trail.renderOrder = 2;
   mount.add(trail);
   scene.add(pod);
@@ -264,6 +333,7 @@ function createPuppet(scene, color) {
   let leanX = 0, leanZ = 0, leanTX = 0, leanTZ = 0, spdT = 0, spdS = 0;     // lean (current / target) and horizontal speed in units / s (target / smoothed)
   let attackType = 'slash';                                                   // 'slash' | 'uppercut' | 'slam' (only 'uppercut' animates differently)
   let guardState = 0, guardA = 0, guardC = 0;                                // guard: requested state (0 / 1 / 2), eased 0..1 amount, eased 0..1 'perfect' colour mix
+  let cos = cos0, trailType = cos0.trail, bodyR = bp0.R, chestF = bp0.chestF, visorF = bp0.visorF;
   const phase = Math.random() * 6.28;
   // pod pose = lean * yaw, pivoting about the FEET: the centre sits curH / 2 up the leaned axis, so the soles stay planted while the top leans into the run
   function applyPose() {
@@ -279,17 +349,39 @@ function createPuppet(scene, color) {
   }
   const place = applyPose;
 
-  // rings sit on the straight part of the capsule (chest low, visor high) and follow the squash, so a slide pulls them down with the body
+  // rings sit on the hull (chest low, visor high) and follow the squash, so a slide pulls them down with the body
   function setHeight(h) {
     curH = h;
     const k = h / total;
     body.scale.y = k; body.position.y = h / 2;
-    chest.position.y = k * (radius + 0.42 * cyl);
-    visor.position.y = k * (radius + 0.86 * cyl);
+    chest.position.y = k * chestF * total;
+    visor.position.y = k * visorF * total;
+    slitGroup.scale.y = k; slitGroup.position.y = h / 2;
     mount.position.y = -h / 2;                                           // mount origin = feet
     if (mode === 'pod') place();
   }
-  setHeight(total);
+
+  // re-skin in place: colours, chassis, blade silhouette, trail style. Geometry comes from shared caches; only the slash crescent is rebuilt (it depends on the blade length).
+  function setCosmetics(c) {
+    cos = sanitizeCosmetics(c);
+    const base = new THREE.Color(cos.color), glow = new THREE.Color(cos.glow);
+    armor.color.copy(base).lerp(DARK_STEEL, ARMOR_DARKEN);
+    armor.flatShading = cos.body === 'interceptor'; armor.needsUpdate = true;
+    core.color.copy(glow); core.emissive.copy(glow);
+    bladeMat.color.copy(glow).multiplyScalar(0.3); bladeMat.emissive.copy(glow);
+    edgeCol.copy(glow).lerp(WHITE, 0.8); edgeMat.color.copy(edgeCol);
+    auraMat.color.copy(glow).lerp(WHITE, 0.15); wingMat.color.copy(glow).lerp(WHITE, 0.35);
+    const bp = getBody(cos.body), bg = getBlade(cos.blade);
+    body.geometry = bp.geo; chest.geometry = bp.chest; visor.geometry = bp.visor;
+    slitGroup.visible = !!bp.slits; chestF = bp.chestF; visorF = bp.visorF; bodyR = bp.R;
+    blade.geometry = bg.blade; edge.geometry = bg.edge; aura.geometry = bg.aura; tailBlade.geometry = bg.blade; tailEdge.geometry = bg.edge;
+    trail.geometry.dispose();
+    trail.geometry = makeTrail(glow.clone().lerp(WHITE, 0.12), ORBIT_R + BLADE_STYLES[cos.blade].len);
+    trailCol = trail.geometry.getAttribute('color');
+    trailType = cos.trail;
+    setHeight(curH);
+  }
+  setCosmetics(cos0);
 
   function setMode(v) {
     if (v === mode) return;                                              // idempotent: main.js calls it every frame
@@ -308,7 +400,7 @@ function createPuppet(scene, color) {
       const f = (flashT / FLASH_TIME) * flashPow;
       armor.emissive.setScalar(f * 0.8); core.emissiveIntensity = CORE_EMISSIVE + f * 2.5;
     }
-    // speed charge: blade glow 0.6 -> 2.4 over chargeFrom -> chargeTo (the full-lethal-slash speed), plus a streak above streakFrom. Speed is smoothed so the glow breathes, never pops.
+    // speed charge: blade glow 0.6 -> 2.4 over chargeFrom -> chargeTo (the full-lethal-slash speed). Speed is smoothed so the glow breathes, never pops.
     spdS += (spdT - spdS) * (1 - Math.exp(-10 * dt));
     const charge = clamp01((spdS - JUICE.chargeFrom) / (JUICE.chargeTo - JUICE.chargeFrom));
     const fast = clamp01((spdS - JUICE.streakFrom) / (JUICE.chargeTo - JUICE.streakFrom));
@@ -316,18 +408,36 @@ function createPuppet(scene, color) {
     bladeMat.emissiveIntensity = JUICE.bladeGlowMin + (JUICE.bladeGlowMax - JUICE.bladeGlowMin) * charge + fl * 2;
     const eb = 0.55 + 0.45 * charge;
     edgeMat.color.setRGB(edgeCol.r * eb, edgeCol.g * eb, edgeCol.b * eb);       // the white-hot edge dims with the glow
-    if (fast > 0.02) {
-      streak.visible = true;
-      const w = 0.6 + 0.8 * fast, len = 0.25 + (JUICE.streakLen - 0.25) * fast;
-      streak.scale.set(w, w, len); streak.position.z = -BLADE.back - len / 2; streakMat.opacity = 0.7 * fast;
-    } else streak.visible = false;
+
+    // speed trail (cosmetic): one of three styles
+    const k = curH / total;
+    if (trailType === 'aura' && charge > 0.02) {                                // Edge Surge: a plasma sheath that widens along the edge; its length never changes
+      aura.visible = true;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 16);
+      aura.scale.set(1, 0.4 + 1.05 * charge + 0.08 * pulse * charge, 1);
+      auraMat.opacity = 0.12 + 0.5 * charge;
+    } else aura.visible = false;
+    const wingF = clamp01((spdS - JUICE.wingFrom) / (JUICE.chargeTo - JUICE.wingFrom));
+    if (trailType === 'wings' && wingF > 0.02) {                                // Thruster Contrails: two ribbons from the pod's sides, behind it
+      const len = 0.4 + (JUICE.streakLen + 0.2) * wingF, w = 0.9 + 0.9 * wingF, sway = 0.04 * Math.sin(t * 20);
+      for (const [mesh, side] of [[wingL, 1], [wingR, -1]]) {
+        mesh.visible = true;
+        mesh.scale.set(w, 2.6, len);
+        mesh.position.set(side * (bodyR + 0.06), (1.0 + sway * side) * k, 0.1 - len / 2);
+      }
+      wingMat.opacity = 0.7 * wingF;
+    } else { wingL.visible = false; wingR.visible = false; }
+    if (trailType === 'dual') {                                                 // Dual-Blade Overdrive: a second blade grows out of the hilt (0.32 -> 0.8 of the blade length)
+      tail.visible = true; tail.scale.set(1, 1, 0.32 + 0.48 * charge);
+    } else tail.visible = false;
+
     // lean eases toward its target (never snaps)
     const lk = 1 - Math.exp(-JUICE.tiltEase * dt);
     leanX += (leanTX - leanX) * lk; leanZ += (leanTZ - leanZ) * lk;
     if (mode === 'pod') applyPose();
 
     // blade pose (idle hover, or the slash timeline)
-    const k = curH / total, bob = Math.sin(t * 2.3 + phase);
+    const bob = Math.sin(t * 2.3 + phase);
     const p = attackP;
     let upOn = 0, upPhi = 0, rollB = 0;                                       // Uppercut pose blend (0..1) / elevation angle / blade roll
     let th = ARC_HALF, yawB = BLADE.idleYaw + 0.04 * bob, pitchB = BLADE.idlePitch + 0.05 * bob, py = BLADE.pivot[1] + 0.035 * bob, stretch = 1, u = -1, fade = 0;
@@ -347,12 +457,12 @@ function createPuppet(scene, color) {
       }
     }
     let bx = -Math.sin(th) * ORBIT_R, bz = Math.cos(th) * ORBIT_R;
-    // guard stance: the blade glides to a horizontal position across the front (not while a swing is running: the slash drops the guard anyway)
     if (upOn > 0) {                                                           // Uppercut: the hilt orbits a vertical circle in front of the right shoulder, blade radial and rolled 90 degrees
       const ux = UPPER.x, uy = BLADE.pivot[1] + Math.sin(upPhi) * ORBIT_R, uz = Math.cos(upPhi) * ORBIT_R;
       bx += (ux - bx) * upOn; bz += (uz - bz) * upOn; py += (uy - py) * upOn;
       pitchB += (-upPhi - pitchB) * upOn; yawB += (0 - yawB) * upOn; rollB = (Math.PI / 2) * upOn;
     }
+    // guard stance: the blade glides to a horizontal position across the front (not while a swing is running: the slash drops the guard anyway)
     const gk = 1 - Math.exp(-GUARD.ease * dt), gc = 1 - Math.exp(-GUARD.colEase * dt);
     guardA += ((guardState > 0 ? 1 : 0) - guardA) * gk;
     guardC += ((guardState === 2 ? 1 : 0) - guardC) * gc;
@@ -395,6 +505,8 @@ function createPuppet(scene, color) {
     pod,
     // squash / stretch the pod to the current collider height (metres). Feet stay at the origin.
     setHeight,
+    setCosmetics,
+    getCosmetics() { return cos; },
     setFeet(x, y, z) { fx = x; fy = y; fz = z; if (mode === 'pod') applyPose(); },
     setYaw(a) { yaw = a; if (mode === 'pod') applyPose(); },
     setSpeed(unitsPerS) { spdT = unitsPerS; },
@@ -409,6 +521,47 @@ function createPuppet(scene, color) {
     update
   };
   return api;
+}
+
+// ---- lobby preview: a live turntable puppet on its own canvas / WebGL context. The pod spins, its speed swells and fades so the trail style shows, and it swings its blade every few seconds.
+// API: setCosmetics(c), start(), stop(). (Nothing is drawn while stopped.)
+export function createPreviewRenderer(canvas, cosmetics) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setClearColor(0x000000, 0);
+  if (THREE.NeutralToneMapping !== undefined) { renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = EXPOSURE; }
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
+  camera.position.set(0, 1.35, 5.6); camera.lookAt(0, 0.9, 0);
+  scene.add(new THREE.HemisphereLight(0xf4f9ff, 0x56627a, 1.5));
+  const key = new THREE.DirectionalLight(0xffffff, 1.7); key.position.set(3, 5, 4); scene.add(key);
+  const rim = new THREE.DirectionalLight(0x9fdcff, 1.0); rim.position.set(-4, 2, -3); scene.add(rim);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 0.06, 56), new THREE.MeshStandardMaterial({ color: 0x151c2a, roughness: 0.45, metalness: 0.5 }));
+  disc.position.y = -0.03; scene.add(disc);
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.014, 8, 72).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x00e5ff, toneMapped: false }));
+  halo.position.y = 0.01; scene.add(halo);
+  const pu = createPuppet(scene, cosmetics);
+  pu.setFeet(0, 0, 0);
+  let raf = 0, running = false, last = 0, t = 0, lw = 0, lh = 0;
+  function frame(now) {
+    if (!running) return;
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    if (w !== lw || h !== lh) { lw = w; lh = h; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+    pu.setYaw(t * 0.55);
+    pu.setSpeed(380 + 400 * Math.sin(t * 0.6));                               // 0 .. 780: swells through every trail threshold
+    const sw = t % 3.4;
+    pu.setAttack(sw < 0.26 ? sw / 0.26 : -1, 'slash');                        // a slash every ~3.4 s
+    pu.update(dt);
+    renderer.render(scene, camera);
+  }
+  return {
+    setCosmetics(c) { pu.setCosmetics(c); },
+    start() { if (running) return; running = true; last = performance.now(); raf = requestAnimationFrame(frame); },
+    stop() { running = false; cancelAnimationFrame(raf); },
+  };
 }
 
 export function createScene() {
@@ -432,6 +585,7 @@ export function createScene() {
   scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);          // light atmospheric horizon mist (metres)
 
   // far = 640 m: the roof is 110 m x 75 m, but the skyline ring reaches 360 m from the centre (+ tower size, + the player standing near the roof edge)
+  // (CAM.fov is read here, so the FOV the lobby slider saved before createScene() is already in effect)
   const camera = new THREE.PerspectiveCamera(CAM.fov, window.innerWidth / window.innerHeight, 0.1, 640);
 
   // lights: the sun follows the player (see setFocus) so one shadow map covers the area around you
@@ -548,10 +702,10 @@ export function createScene() {
       const beta = 0.7, L = Math.min(2.2, m(s.wid) * 0.26), n = Math.max(2, Math.floor((slope - 3) / 2.4) + 1), qArm = new THREE.Quaternion();
       for (let i = 0; i < n; i++) {
         const tt = (i - (n - 1) / 2) * 2.4;                                // apex position along the slope, from the ramp centre
-        for (const sg of [-1, 1]) {
-          const lx = tt + 0.5 * L * Math.cos(beta), lz = sg * 0.5 * L * Math.sin(beta);
+        for (const sgn of [-1, 1]) {
+          const lx = tt + 0.5 * L * Math.cos(beta), lz = sgn * 0.5 * L * Math.sin(beta);
           const px = m(s.cx) + dx * lx * Math.cos(ang) + ax * lz, pz = m(s.cz) + dz * lx * Math.cos(ang) + az * lz, py = y + lx * Math.sin(ang) + 0.012;
-          qArm.setFromAxisAngle(Y_AXIS, -sg * beta);
+          qArm.setFromAxisAngle(Y_AXIS, -sgn * beta);
           strip('box', 'chev', px, py, pz, L, 0.05, 0.3, qBase.clone().multiply(qArm));
         }
       }
@@ -652,9 +806,9 @@ export function createScene() {
     r.line.visible = r.hook.visible = true;
   }
 
-  // ---- puppets: every pod is registered here so view.update(dt) can animate the floating blades, slash trails and hit flashes
+  // ---- puppets: every pod is registered here so view.update(dt) can animate the floating blades, slash trails and hit flashes. `cosmetics` = { body, blade, trail, color, glow }.
   const puppets = [];
-  function addPuppet(color) { const pu = createPuppet(scene, color); puppets.push(pu); return pu; }
+  function addPuppet(cosmetics) { const pu = createPuppet(scene, cosmetics); puppets.push(pu); return pu; }
   // ---- shockwave rings (Air Dive Slam, NORMAL blending so they pop in daylight): a teal ring + a saffron inner ring + a faint disc expand over `dur` s to `radius` m on the floor, then remove themselves
   const shockRingGeo = new THREE.RingGeometry(0.8, 1, 64).rotateX(-Math.PI / 2), shockDiscGeo = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
   const shocks = [];

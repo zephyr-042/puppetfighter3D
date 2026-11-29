@@ -1,6 +1,7 @@
 // src/config.js
 // All tunable numbers live here, in the ORIGINAL 2.5D game units (puppetfighter).
 // Code multiplies by SCALE at the point of use, so retuning never touches logic.
+// Imported by the client (main.js, physics/player.js, render/scene.js) AND by server.js, so both sides always agree.
 // Loads after: nothing.
 
 export const SCALE = 0.025;          // 1 old unit = 0.025 m  (72-unit puppet = 1.8 m)
@@ -13,8 +14,54 @@ export const m = (units) => units * SCALE;
 // ---- puppet body (old units)
 export const PUPPET = {
   height: 72,
-  radius: 14,          // matches the old circle-vs-box radius
+  radius: 14,          // matches the old circle-vs-box radius (the physics capsule; LOADOUTS bodies change the visual + server hitbox radius)
 };
+
+// ---- LOADOUTS: asymmetric chassis / blade / trail choices picked in the lobby. The SERVER enforces every number here (hp, hitbox radius, knock resistance,
+// reach, swing cooldown, damage, knockback); the client applies speedMult / dashCdMult / cdMult / lungeMult / reachMult in physics/player.js.
+// Radius is in old units (a body's visual width + the server's hit radius; the physics capsule itself stays PUPPET.radius).
+export const LOADOUTS = {
+  bodies: {
+    pod:         { name: 'Vanguard Pod', short: 'Pod',         desc: 'Balanced all-rounder.',                              hp: 100, radius: 14,   speedMult: 1.0,  dashCdMult: 1.0,  knockResist: 1.0 },
+    monolith:    { name: 'Hex Monolith', short: 'Monolith',    desc: 'Heavy armour: +25 HP, takes 25% less knockback, but slower and a bigger target.', hp: 125, radius: 17,   speedMult: 0.93, dashCdMult: 1.0,  knockResist: 0.75 },
+    interceptor: { name: 'Aero Spindle', short: 'Interceptor', desc: 'Fast and slippery: quicker run and dash, but only 80 HP and easier to launch.',   hp: 80,  radius: 11.5, speedMult: 1.08, dashCdMult: 0.82, knockResist: 1.1 },
+  },
+  blades: {
+    katana:  { name: 'Cyber Katana',  short: 'Katana',  desc: 'Slim, precise, no weaknesses.',                                   reachMult: 1.0,  cdMult: 1.0,  dmgMult: 1.0,  knockMult: 1.0,  lungeMult: 1.0 },
+    cleaver: { name: 'Heavy Cleaver', short: 'Cleaver', desc: 'Long reach, +18% damage, +25% knockback, but 30% slower swings and a shorter lunge.', reachMult: 1.16, cdMult: 1.3,  dmgMult: 1.18, knockMult: 1.25, lungeMult: 0.92 },
+    fang:    { name: 'Twin Fang',     short: 'Fang',    desc: 'Rapid, snappy lunge, but short reach and softer hits.',            reachMult: 0.85, cdMult: 0.72, dmgMult: 0.82, knockMult: 0.88, lungeMult: 1.22 },
+  },
+  trails: {                                                       // cosmetic only (no stats)
+    aura:  { name: 'Edge Surge',           short: 'Edge Surge',     desc: 'The blade edge brightens and widens with speed.' },
+    wings: { name: 'Thruster Contrails',   short: 'Wing Contrails', desc: 'Twin contrails stream off the pod above 450 speed.' },
+    dual:  { name: 'Dual-Blade Overdrive', short: 'Dual Overdrive', desc: 'A second blade ignites out of the hilt as you speed up.' },
+  },
+};
+
+export const ARMOR_SWATCHES = [0x5ee6ff, 0xff6b6b, 0xffb347, 0xa3e635, 0xc084fc, 0xf472b6, 0xe2e8f0, 0x64748b];
+export const GLOW_SWATCHES  = [0x00e5ff, 0xff3d6e, 0xffaa00, 0x7cff6b, 0xb44dff, 0xff4df0, 0xffffff, 0x4d8dff];
+export const DEFAULT_COSMETICS = Object.freeze({ body: 'pod', blade: 'katana', trail: 'aura', color: 0x5ee6ff, glow: 0x00e5ff });
+
+const has = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
+const cleanInt = (c, fallback) => (Number.isInteger(c) && c >= 0 && c <= 0xffffff ? c : fallback);
+
+// Whatever arrives (localStorage JSON, a network packet) -> a clean { body, blade, trail, color, glow }.
+export function sanitizeCosmetics(c) {
+  const o = c && typeof c === 'object' ? c : {};
+  return {
+    body: has(LOADOUTS.bodies, o.body) ? o.body : DEFAULT_COSMETICS.body,
+    blade: has(LOADOUTS.blades, o.blade) ? o.blade : DEFAULT_COSMETICS.blade,
+    trail: has(LOADOUTS.trails, o.trail) ? o.trail : DEFAULT_COSMETICS.trail,
+    color: cleanInt(o.color, DEFAULT_COSMETICS.color),
+    glow: cleanInt(o.glow, DEFAULT_COSMETICS.glow),
+  };
+}
+
+// The stat blocks for a cosmetics object: { body: LOADOUTS.bodies[..], blade: LOADOUTS.blades[..] }.
+export function loadoutStats(c) {
+  const s = sanitizeCosmetics(c);
+  return { body: LOADOUTS.bodies[s.body], blade: LOADOUTS.blades[s.blade] };
+}
 
 // ---- progressive momentum run (runT): ground speed ramps min -> max over rampT seconds of clean running.
 // This is only the plain "hold W" speed. Anything above RUN.max comes from movement skill (air-strafing, b-hops, dash).
@@ -84,7 +131,7 @@ export const WALLRUN = {
 export const DASH = {
   speed: 450,          // units / s during the dash (never lowers a faster speed)
   duration: 0.2,       // s the direction is locked
-  cooldown: 1.4,       // s between dashes
+  cooldown: 1.4,       // s between dashes (x the body's dashCdMult)
   airGrav: 250,        // units / s^2 while dashing (floaty, so a dash carries across gaps)
   dodgeIframes: 0.16,  // s of Phase-Dodge invulnerability from the moment F triggers a dash (state.dodgeT): a server 'hit' that arrives in this window is ignored locally
 };
@@ -142,10 +189,11 @@ export const MANTLE = {
 // ---- melee: Kinetic Slash (Left-Click). The floating energy blade cleaves a forward cone; a magnetic lunge snaps you onto the target and hands your momentum back.
 // The SERVER judges every hit (server.js imports this block) using the numbers below, so client and server can never disagree on reach / damage.
 // Damage and knockback scale LINEARLY with the horizontal speed you bring into the swing (dmgSpeedMin -> dmgSpeedMax), so a b-hop / wall-run / grapple slash hits hardest.
+// The equipped blade (LOADOUTS.blades) multiplies reach / cooldown / damage / knockback / lunge on top of these numbers; the target's body multiplies the knockback it takes.
 export const MELEE = {
-  reach: 180,          // old units (4.5 m): forward reach of the cleave (measured to the target's capsule axis, + radiusPad on the server)
+  reach: 180,          // old units (4.5 m): forward reach of the cleave (measured to the target's capsule axis, + the target's radius on the server)
   coneCos: 0.65,       // cosine of the half-angle of the cleave cone (~50 degrees each side): generous, the lunge does the rest
-  cooldown: 0.55,      // s between slashes (client gate + server gate)
+  cooldown: 0.55,      // s between slashes (client gate + server gate), x the blade's cdMult
   attackTime: 0.22,    // s the blade swing lasts (player state `attackT`, drives the 140 degree sweep + crescent trail in scene.js)
   baseDmg: 35,         // damage of a slash at (or below) dmgSpeedMin
   maxDmg: 75,          // damage of a slash at (or above) dmgSpeedMax
@@ -154,7 +202,7 @@ export const MELEE = {
   baseKnock: 420,      // units / s of knockback at dmgSpeedMin (horizontal, along the slash direction)
   maxKnock: 880,       // units / s of knockback at dmgSpeedMax: blasts opponents off the roof
   knockUp: 0.3,        // upward launch = knockUp * horizontal knockback, so a victim leaves the floor (no ground friction) and carries
-  lungeSpeed: 560,     // units / s: magnetic lunge speed (never lowers a faster speed)
+  lungeSpeed: 560,     // units / s: magnetic lunge speed (never lowers a faster speed), x the blade's lungeMult
   lungeDuration: 0.14, // s the lunge lasts (shortened so you stop standOff short of a locked target)
   standOff: 36,        // old units (0.9 m): a magnetic lunge stops this far from the target it locked, so you never overshoot through them
   hitStun: 0.25,       // s a victim cannot steer after any hit (knockback plays out under normal gravity)
@@ -162,7 +210,7 @@ export const MELEE = {
   tumbleTime: 0.85,    // s the (non-lethal) tumble lasts before the pod stands back up where it came to rest, keeping a little momentum
   koRespawnDelay: 2000,// ms (server): a KO'd pod tumbles this long before the server grants a clean spawn
   voidCredit: 4,       // s (server): a player who falls into the void (respawnReq) this soon after being hit credits the last attacker with the KO
-  maxHp: 100,          // hit points of every pod
+  maxHp: 100,          // default hit points (a body's LOADOUTS hp overrides it)
   regenDelay: 4,       // s (server) without taking damage before hit points come back
   regenRate: 8,        // hit points / s (server) once regeneration has started
   // Slice M3: contextual Left-Click moves (no extra keys). Sliding + LMB = Slide Uppercut, falling (vy < -4 m / s) + LMB = Air Dive Slam.
@@ -178,7 +226,7 @@ export const MELEE = {
   diveKnock: 560,      // old units / s (14 m / s): horizontal knockback of the shockwave, straight away from the impact point
   diveKnockUp: 0.5,    // upward launch = diveKnockUp * the horizontal shockwave knockback
   diveVertical: 80,    // old units (2.0 m): max vertical gap between the impact point (feet) and a target's feet for the shockwave to hit
-  radiusPad: 14,       // old units (0.35 m, the pod radius): server adds this to `reach` because it measures to the capsule axis
+  radiusPad: 14,       // old units (0.35 m, the default pod radius): kept for reference; the server now adds the TARGET body's own radius
   vertical: 88,        // old units (2.2 m): max vertical distance between the two capsule centres for a slash to connect
 };
 
@@ -203,8 +251,9 @@ export const JUICE = {
   chargeTo: 760,       // units / s: speed where the blade is fully charged = full 75 damage lethal slash (= MELEE.dmgSpeedMax)
   bladeGlowMin: 0.6,   // blade emissiveIntensity at chargeFrom (and below)
   bladeGlowMax: 2.4,   // blade emissiveIntensity at chargeTo
-  streakFrom: 500,     // units / s: above this the blade's glow trail lengthens (streak behind the hilt + a longer slash crescent)
-  streakLen: 1.4,      // m: length of the glow streak at chargeTo
+  streakFrom: 500,     // units / s: above this the charged-blade effects ramp up (crescent length, stretch)
+  streakLen: 1.4,      // m: length of the longest speed ribbon at chargeTo
+  wingFrom: 450,       // units / s: the Thruster Contrails trail starts above this speed
   tiltMax: 0.22,       // rad: most the pod leans into its horizontal movement / dodge direction
   tiltSpeed: 500,      // units / s: speed at which the lean is at full tilt (a dodge always leans fully)
   tiltEase: 12,        // 1 / s: how fast the lean follows (smooth, never snaps)
@@ -225,7 +274,7 @@ export const MOVE = {
                        // a surface that falls away (ramp crests, small drops). Same distance as the controller's snap-to-ground.
 };
 
-// ---- camera (old units where it makes sense)
+// ---- camera (old units where it makes sense). The lobby sliders overwrite fov / mouseSens at runtime (main.js applySettings).
 export const CAM = {
   dist: 150,           // boom length behind the puppet
   height: 36,          // lift above the pivot at full distance
