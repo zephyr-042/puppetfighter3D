@@ -45,7 +45,7 @@ import DISTRICT_MAP, { PALETTE, floorSlabs, rampSpan, boxSpan } from '../game/ma
 // ---- look tuning (everything the twilight mood depends on lives here) --------------------------------------------------------
 const TRIM_COLOR = 0x5b6577, TILE_M = 5, PANEL_M = 2.5;                    // cool dark steel coping trim; floor grid tile (metres); panel texture tile on boxes / ramps (metres)
 const SKY_STOPS = [[0, '#090e1a'], [0.5, '#162238'], [1, '#2a3750']];      // deep indigo zenith -> mid-sky -> misty slate horizon (screen space, top -> bottom)
-const FOG = { color: 0x1e293b, near: 140, far: 440 };                       // twilight horizon mist (metres): the roof stays crisp, the skyline melts into it
+const FOG = { color: 0x162033, density: 0.0085 };                           // exponential twilight haze: softens far visibility across the rooftop so glows, embers and blades shine vividly
 const SUN = { color: 0xdbeafe, intensity: 1.75, offset: [34, 70, 24] };     // crisp cool moonlight, high in the sky: short, hard shadows
 const HEMI = { sky: 0x64748b, ground: 0x1e293b, intensity: 1.35 };          // balanced cool fill: shadowed faces stay readable, but the roof stays dark
 const EXPOSURE = 0.9;                                                       // used only with the neutral tone mapper (hue-preserving highlight roll-off); see createScene
@@ -1054,7 +1054,7 @@ export function createScene() {
   sg.fillStyle = grad; sg.fillRect(0, 0, 2, 512);
   const skyTex = new THREE.CanvasTexture(sky); skyTex.colorSpace = THREE.SRGBColorSpace;
   scene.background = skyTex;
-  scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);          // twilight horizon mist (metres)
+  scene.fog = new THREE.FogExp2(FOG.color, FOG.density);            // exponential twilight haze (0 FPS cost)
 
   // far = 640 m: the roof is 110 m x 75 m, but the skyline ring reaches 360 m from the centre (+ tower size, + the player standing near the roof edge)
   // (CAM.fov is read here, so the FOV the lobby slider saved before createScene() is already in effect)
@@ -1649,14 +1649,46 @@ export function createScene() {
     };
   }
 
+    // ---- ATMOSPHERE: low-lying rooftop haze sheets (1 InstancedMesh, 28 soft planes drifting across ground & Story 2 decks) ----
+  const HAZE_N = 28;
+  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0x5d7299, transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: true });
+  const hazeMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), hazeMat, HAZE_N);
+  hazeMesh.frustumCulled = false; hazeMesh.castShadow = false; hazeMesh.receiveShadow = false; hazeMesh.renderOrder = 2;
+  const hazeData = [];
+  {
+    const hr = makeRnd(4040), hm = new THREE.Matrix4(), hq = new THREE.Quaternion(), hs = new THREE.Vector3(), hp = new THREE.Vector3();
+    for (let i = 0; i < HAZE_N; i++) {
+      const high = i >= 20;                                                 // 20 sheets on ground floor (y 0.3..1.6m), 8 sheets on Story 2 height (y 5.3..6.5m)
+      const x = (hr() * 2 - 1) * 52, z = (hr() * 2 - 1) * 36, y = (high ? 5.3 : 0.3) + hr() * 1.3;
+      const w = 16 + hr() * 18, d = 14 + hr() * 16, ph = hr() * 6.2832, spd = 0.25 + hr() * 0.35;
+      hazeData.push({ x, y, z, w, d, ph, spd, flip: i & 1 ? -1 : 1 });
+      hazeMesh.setMatrixAt(i, hm.compose(hp.set(x, y, z), hq.identity(), hs.set(w, 1, d)));
+    }
+    hazeMesh.instanceMatrix.needsUpdate = true;
+    scene.add(hazeMesh);
+  }
+  const _hm = new THREE.Matrix4(), _hq = new THREE.Quaternion(), _hs = new THREE.Vector3(), _hp = new THREE.Vector3();
+  function updateHaze(tt) {
+    for (let i = 0; i < HAZE_N; i++) {
+      const h = hazeData[i];
+      const dx = Math.sin(tt * 0.18 + h.ph) * 2.4 + Math.cos(tt * 0.11 * h.spd + h.ph) * 1.4;
+      const dz = Math.cos(tt * 0.15 + h.ph * 1.3) * 2.0;
+      const sc = 0.94 + 0.08 * Math.sin(tt * 0.3 + h.ph);
+      hazeMesh.setMatrixAt(i, _hm.compose(_hp.set(h.x + dx, h.y, h.z + dz), _hq.identity(), _hs.set(h.w * sc * h.flip, 1, h.d * sc)));
+    }
+    hazeMesh.instanceMatrix.needsUpdate = true;
+  }
+
   // one tick for every environmental layer (the puppets, pooled FX and all the atmosphere run from view.update(dt))
   function updateAtmosphere(dt) {
     atmoT += dt;
     updateMotes(dt);
+    updateHaze(atmoT);
     if (skylineUpdate) skylineUpdate(atmoT);
     if (mistUpdate) mistUpdate(atmoT);
     if (lanternMat) lanternMat.color.setHex(LANTERN.hex).multiplyScalar(0.85 + 0.15 * Math.sin(atmoT * 0.9));   // the lanterns breathe, barely
   }
+
   function update(dt) { for (const pu of puppets) pu.update(dt); updateShocks(dt); updateSparks(dt); updateDust(dt); updateWaves(dt); updateAtmosphere(dt); }
 
   return { renderer, scene, camera, addPuppet, update, spawnShockwave, spawnSparks, spawnDust, spawnClashWave, setItMarker, setFocus, setGrapple };

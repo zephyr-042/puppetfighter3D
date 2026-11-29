@@ -187,14 +187,16 @@ function createAudio(toast) {                                   // toast(msg): o
     noise('highpass', 3200, 6500, 1, 0.025, 0.05 * v, 0.004);
     fm((2300 + (stepFoot ? 260 : 0)) * jitter(0.08), 2.756, 0.9, 0.05, 0.035 * v, 0.014);
   }
-  // iron on armour plate: a 12 ms crack + a 135 -> 32 Hz sub-chest thud + a short iron clang. Everything is gone inside ~100 ms.
+    // normal blade hit: crisp, tight forged-steel strike from the same harmonic family as clang (180 ms steel ring + dry chest punch)
   function armorHit(v) {
-    const j = jitter(0.06);
-    crack(0.22 * v);
-    tone('sine', 135 * j, 32, 0.1, 0.42 + 0.12 * v, 0, true); thump(210 * j, 70, 0.06, 0.12 * v);
-    fm(1450 * jitter(0.08), 2.756, 1.4, 0.08, 0.1 + 0.04 * v, 0.002, true);
-    noise('lowpass', 2200, 400, 0.8, 0.07, 0.1 + 0.06 * v, 0, true, true);
+    const j = jitter(0.05);
+    crack(0.24 * v);
+    tone('sine', 135 * j, 32, 0.14, 0.42 + 0.12 * v, 0, true); thump(195 * j, 62, 0.07, 0.14 * v);
+    fm(1580 * j, 2.756, 1.85, 0.19, (0.09 + 0.04 * v), 0.003, true);
+    fm(2420 * j, 1.52, 1.35, 0.15, (0.06 + 0.03 * v), 0.006, true);
+    noise('lowpass', 2200, 320, 0.8, 0.08, 0.09 + 0.05 * v, 0, true, true);
   }
+
 
   const SFX = {
     // ---- movement foley: heavy knight boots on stone
@@ -236,7 +238,9 @@ function createAudio(toast) {                                   // toast(msg): o
     clang(v)  { const j = jitter(0.04);
       crack(0.28 * v); tone('sine', 95, 28, 0.45, 0.45 * v, 0, true); thump(170, 50, 0.1, 0.24 * v);
       fm(1720 * j, 2.756, 2.0, 0.42, 0.13 * v, 0.003, true); fm(2650 * j, 1.52, 1.5, 0.36, 0.09 * v, 0.006, true); fm(3910 * j, 2.756, 1.1, 0.32, 0.06 * v, 0.009); fm(980 * j, 2.756, 1.6, 0.28, 0.07 * v, 0.003, true); },
-    block(v)  { crack(0.14 * v); tone('sine', 135, 32, 0.08, 0.34 * v, 0, true); thump(150, 48, 0.07, 0.18 * v); fm(900 * jitter(0.06), 2.756, 1.2, 0.07, 0.08 * v, 0.004, true); },   // duller block
+    block(v)  { const j = jitter(0.05);                                                                                  // guard block: lower-pitched deflected steel clang from the same harmonic family
+      crack(0.18 * v); tone('sine', 125, 30, 0.16, 0.36 * v, 0, true); thump(155, 48, 0.08, 0.2 * v);
+      fm(1260 * j, 2.756, 1.7, 0.24, 0.10 * v, 0.003, true); fm(1920 * j, 1.52, 1.3, 0.19, 0.07 * v, 0.006, true); },
     hurt(v)   { tone('sine', 125, 34, 0.1, 0.36 * v, 0, true); noise('lowpass', 1400, 200, 0.7, 0.09, 0.2 * v, 0, true, true); crack(0.1 * v); },                    // you got hit
     ko(v)     { tone('sine', 105, 28, 0.28, 0.5 * v, 0, true); noise('lowpass', 3000, 160, 0.8, 0.2, 0.26 * v, 0, true, true); crack(0.2 * v); fm(1500, 2.756, 1.6, 0.14, 0.07 * v, 0.02, true); }
   };
