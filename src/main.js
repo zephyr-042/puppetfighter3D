@@ -21,7 +21,10 @@
 // 'parried' (+ the usual 'hit' for a regular block). A perfect parry: clang, hit-stop + shake, the defender's dash / grapple cooldowns reset, the attacker is shoved back + staggered.
 // Slice M3 (contextual sword moves): Left-Click while sliding = Slide Uppercut (launches the victim 13 m/s up), while falling (vy < -4) = Air Dive Slam: stepPlayer dives at 22 m/s, sets
 // `slamLanded` on touchdown, we send 'slam' {x,y,z}; the server judges the 3 m shockwave and answers 'slamFx' (ring + shake + bass thump here) + 'hit'.
-// Audio: createAudio() below is a zero-asset Web Audio synth (oscillator sweeps + filtered noise), unlocked by the first click / keypress, [M] mutes.
+// Audio: createAudio() below is a zero-asset Web Audio synth (oscillator sweeps + filtered noise), unlocked by the first click / keypress, [M] mutes. Every move has its own sound:
+// slash (blade-pitched: Cleaver deeper, Fang higher), slide uppercut (rising harmonic sweep), air dive (descending whistle, then sub-bass + concrete crackle on touchdown), lethal hit (sub-drop + metal ring).
+// CLASH FX (zero-FPS-cost): sparks + shock-ring waves come from scene.js pools; the screen-space layer (#fxOverlay: speed lines, edge flashes, floating 3D-projected damage numbers, combo badge)
+// is pooled DOM that only animates opacity / transform; a 3.5 degree FOV punch rides on top of the camera on heavy hits and perfect parries.
 // Loads after: everything
 
 import * as THREE from 'three';
@@ -122,13 +125,20 @@ function createAudio(toast) {                                   // toast(msg): o
     grapple() { noise('bandpass', 900, 4200, 1.1, 0.14, 0.20); tone('sawtooth', 2300, 900, 0.11, 0.09);               // whoosh + metallic thwip
                 tone('square', 3450, 1350, 0.09, 0.04); },
     // ---- melee. `v` = loudness 0..1 (distance for other players' swings, power for impacts)
-    slash(v)  { noise('bandpass', 700, 5200, 1.0, 0.17, 0.34 * v); noise('highpass', 2600, 7000, 0.7, 0.10, 0.09 * v, 0.02);   // blade whoosh
-                tone('sawtooth', 1900, 420, 0.16, 0.08 * v); tone('sine', 230, 90, 0.12, 0.16 * v); },                          // energy hum + body
+    slash(v, p = 1) { noise('highpass', 800 * p, 2400 * p, 0.8, 0.17, 0.32 * v); noise('bandpass', 1400 * p, 4200 * p, 1.0, 0.12, 0.12 * v, 0.01);   // crisp high-pass blade slice (pitch p: Cleaver 0.82, Fang 1.22)
+                tone('sawtooth', 1900 * p, 420 * p, 0.14, 0.06 * v); tone('sine', 230 * p, 90 * p, 0.12, 0.16 * v); },                                        // energy hum + body
+    uppercut(v) { tone('sawtooth', 220, 880, 0.30, 0.09 * v); tone('triangle', 330, 1320, 0.30, 0.09 * v); tone('sine', 110, 440, 0.26, 0.12 * v);      // rising dual-oscillator harmonic sweep
+                noise('bandpass', 500, 3400, 0.9, 0.26, 0.22 * v); noise('highpass', 1800, 6000, 0.7, 0.14, 0.08 * v, 0.04); },                          // + upward wind burst
+    dive(v)   { tone('sine', 700, 180, 0.55, 0.12 * v); tone('triangle', 1050, 270, 0.50, 0.06 * v); noise('bandpass', 1800, 300, 2.5, 0.55, 0.14 * v); },   // descending wind whistle
+    lethal(v) { tone('sine', 150, 26, 0.75, 0.55 * v); tone('sine', 62, 24, 0.55, 0.30 * v, 0.03); noise('lowpass', 2000, 90, 0.8, 0.45, 0.32 * v);   // heavy sub-drop
+                tone('square', 1650, 1590, 0.55, 0.10 * v, 0.01); tone('triangle', 2480, 2430, 0.45, 0.08 * v, 0.01); tone('sine', 3700, 3650, 0.35, 0.05 * v, 0.02);   // metallic impact ring
+                noise('highpass', 3500, 9000, 0.8, 0.08, 0.26 * v); },
     impact(v) { tone('sine', 190, 42, 0.20, 0.28 + 0.20 * v); noise('lowpass', 2200, 260, 0.8, 0.14, 0.20 + 0.14 * v);           // thud + crack
                 tone('square', 1250, 320, 0.07, 0.06 + 0.05 * v); tone('triangle', 880, 2400, 0.05, 0.05 * v, 0.012); },        // metallic ring
     phase(v)  { noise('bandpass', 4200, 600, 1.4, 0.24, 0.30 * v); tone('sine', 1900, 420, 0.16, 0.14 * v);                           // Phase-Dodge: crisp falling whoosh
                 tone('triangle', 520, 1500, 0.12, 0.08 * v, 0.03); noise('highpass', 6000, 9000, 0.7, 0.07, 0.07 * v); },              // + a rising shimmer
-    slam(v)   { tone('sine', 95, 24, 0.55, 0.55 * v); noise('lowpass', 1800, 110, 0.8, 0.45, 0.34 * v); tone('triangle', 240, 48, 0.30, 0.22 * v); noise('bandpass', 2600, 500, 1.0, 0.16, 0.18 * v, 0.01); tone('sawtooth', 780, 120, 0.22, 0.07 * v); },   // heavy bass thump + crunch + metallic ring-out
+    slam(v)   { tone('sine', 110, 32, 0.65, 0.60 * v); tone('sine', 62, 28, 0.5, 0.28 * v, 0.02); noise('lowpass', 2400, 110, 0.8, 0.5, 0.36 * v); tone('triangle', 240, 48, 0.30, 0.20 * v);   // deep sub-bass punch
+                for (let i = 0; i < 6; i++) noise('bandpass', 2500 + Math.random() * 3200, 700, 3, 0.03, 0.14 * v, 0.04 + Math.random() * 0.26); },                                     // + concrete crackle
     parry(v)  { noise('bandpass', 1200, 3800, 1.4, 0.10, 0.16 * v); tone('triangle', 420, 880, 0.10, 0.10 * v); },                       // guard raised: short rising swish
     clang(v)  { tone('square', 1720, 1690, 0.38, 0.13 * v); tone('triangle', 2650, 2600, 0.30, 0.10 * v); tone('sine', 3910, 3880, 0.24, 0.07 * v);   // inharmonic metal partials
                 tone('sawtooth', 980, 940, 0.20, 0.07 * v); noise('highpass', 3500, 9000, 0.8, 0.07, 0.30 * v); tone('sine', 160, 70, 0.12, 0.22 * v); },   // + strike click + body
@@ -137,7 +147,7 @@ function createAudio(toast) {                                   // toast(msg): o
     ko(v)     { tone('sine', 110, 28, 0.60, 0.40 * v); noise('bandpass', 3400, 160, 0.8, 0.50, 0.24 * v);                         // sub boom + falling noise
                 tone('triangle', 660, 140, 0.45, 0.13 * v); tone('sawtooth', 1500, 300, 0.30, 0.06 * v, 0.03); }
   };
-  function play(name, vol = 1) { if (live() && SFX[name]) SFX[name](Math.max(0.05, Math.min(1, vol))); }
+  function play(name, vol = 1, arg) { if (live() && SFX[name]) SFX[name](Math.max(0.05, Math.min(1, vol)), arg); }   // arg: optional extra (the blade pitch for 'slash')
 
   // per-frame loops. speed in old units / s, `sliding` = grounded slide. Wind starts at 450 and is full at 850 units / s; hiss follows the slide speed.
   function setMotion(speed, sliding) {
@@ -157,8 +167,10 @@ async function boot() {
                sb: $('scoreboard'), sbRows: $('sbRows'), overlay: $('overlay'), name: $('nameInput'),
                play: $('playBtn'), msg: $('overlayMsg'),
                hpBox: $('hpBox'), hpNum: $('hpNum'), koNum: $('koNum'), hpFill: $('hpFill'), hpGhost: $('hpGhost'), slashFill: $('slashFill'),
-               hit: $('hitmarker'), hurt: $('hurt'), feed: $('killFeed') };
+               hit: $('hitmarker'), hurt: $('hurt'), feed: $('killFeed'),
+               fxSpeed: $('speedLines'), fxEdge: $('edgeFlash'), floaters: $('floaters'), combo: $('combo') };
   let toastT = 0;
+  let fovPunchT = 0, fovPunchApplied = 0, surge = 0, comboT = 0, comboHits = 0, comboDmg = 0;   // clash FX: FOV punch (s left / degrees currently added), speed-line surge, combo tracker
   let hitStopT = 0, shakeAmp = 0, dodgeFlashT = 0, xhairFlashing = false, flashDur = JUICE.dodgeFlash, flashCol = '#bff6ff', flashGlow = '#00e5ff', flashGlow2 = '#7fe9ff';   // Slice M1: hit-stop freeze (s), camera shake impulse (m), crosshair dodge flash (s)
   const toast = (msg, t = 1.6) => { el.toast.textContent = msg; toastT = t; };
   const hint = document.createElement('div');               // controls hint (bottom left); index.html is not touched
@@ -232,6 +244,7 @@ async function boot() {
     lastSpawn = sp;
     placePlayer(pv, sp.x, sp.y || 0, sp.z, false);
     me = newState();                                        // momentum, cooldowns, chains, grapple: all fresh (the loadout stays)
+    comboHits = 0; comboDmg = 0; comboT = 0; el.combo.classList.remove('show');
     faceCenter(sp.x, sp.z);
     awaiting = false; respawnWait = 0; forceFall = false; tumbling = false; tumbleT = 0;
     setHp(hp === undefined ? myMaxHp : hp);
@@ -317,7 +330,7 @@ async function boot() {
     if (remotes.has(p.id)) return;
     const pc = sanitizeCosmetics(p.cosmetics || { color: p.color });
     const r = {
-      id: p.id, name: p.name, color: pc.color, cosKey: cosKey(pc), ko: p.ko | 0, ping: p.ping | 0,
+      id: p.id, name: p.name, color: pc.color, glow: pc.glow, blade: pc.blade, cosKey: cosKey(pc), ko: p.ko | 0, ping: p.ping | 0,
       puppet: getPuppet(pc), slot: freeSlot(),
       cur: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, height: p.height || m(PUPPET.height) },
       tgt: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, height: p.height || m(PUPPET.height) },
@@ -356,7 +369,7 @@ async function boot() {
     if (d.dead !== undefined) r.dead = !!d.dead;
     if (d.cosmetics) {                                      // chassis / blade / trail / colours: re-skin only when something actually changed
       const key = cosKey(d.cosmetics);
-      if (key !== r.cosKey) { r.cosKey = key; r.puppet.setCosmetics(d.cosmetics); r.color = d.cosmetics.color; }
+      if (key !== r.cosKey) { r.cosKey = key; r.puppet.setCosmetics(d.cosmetics); r.color = d.cosmetics.color; r.glow = d.cosmetics.glow; r.blade = d.cosmetics.blade; }
     }
     const flag = !!d.ragdoll;
     if (flag && !r.ragdoll) {                               // just fell: tumble where they fell
@@ -501,13 +514,14 @@ async function boot() {
     const r = remotes.get(id);
     if (!joined || !r || r.rag) return;
     r.attackT = MELEE.attackTime; r.attackYaw = yaw; r.attackType = type || 'slash';
-    audio.play('slash', soundVol(r.cur) * 0.8);
+    playSwing(r.attackType, soundVol(r.cur) * 0.8, r.blade);
   });
   socket.on('hit', ({ attackerId, targetId, damage, knockVec, kill, hp }) => {
     if (!joined) return;
-    const power = Math.min(1, damage / MELEE.maxDmg);
+    const power = Math.min(1, damage / MELEE.maxDmg), snd = damage >= JUICE.heavyDmg ? 'lethal' : 'impact';   // a full-speed lethal hit gets the layered sub-drop + metal ring
     if (targetId === myId) {                                         // (Phase-Dodge and perfect parries never reach here: the server answers those with 'dodged' / 'parried')
       setHp(hp); flashHurt(); audio.play('hurt', 0.55 + 0.45 * power);
+      if (damage >= JUICE.heavyDmg) audio.play('lethal', 0.8);
       if (!awaiting && !tumbling) {
         const heavy = Math.hypot(knockVec.x, knockVec.z) >= m(MELEE.tumbleKnock);   // knockVec already carries this body's knockResist (server)
         if (kill || heavy) { startTumble(knockVec, kill); shakeAmp = Math.max(shakeAmp, JUICE.shakeHurt); }   // heavy hit / KO: the pod tumbles
@@ -518,10 +532,11 @@ async function boot() {
       if (r) { r.hp = hp; r.puppet.flash(0.6 + 0.4 * power); }
     }
     if (attackerId === myId) {
-      popHitmarker(kill); audio.play('impact', power);
+      popHitmarker(kill); audio.play(snd, power);
       if (kill || damage >= JUICE.heavyDmg) { hitStopT = JUICE.hitStop; shakeAmp = Math.max(shakeAmp, kill ? JUICE.shakeKO : JUICE.shakeHeavy); }   // impact juice: freeze, then shake
     }
-    else if (targetId !== myId) { const r = remotes.get(targetId); audio.play('impact', (r ? soundVol(r.cur) : 0.3) * power); }
+    else if (targetId !== myId) { const r = remotes.get(targetId); audio.play(snd, (r ? soundVol(r.cur) : 0.3) * power); }
+    impactFx(attackerId, targetId, damage, knockVec, kill);          // sparks along the knockback, shock ring, hull pulse, edge flash, FOV punch, damage number + combo
   });
   // ---- Slice M2: the server's verdicts on a slash that met a Phase-Dodge / a guard -------------------------------------------------
   socket.on('dodged', ({ attackerId, targetId }) => {      // the slash passed through the target's i-frames: no damage, no knockback
@@ -539,10 +554,18 @@ async function boot() {
     const meDef = defenderId === myId, meAtk = attackerId === myId, mine = meDef || meAtk;
     const vol = mine ? 1 : (point ? soundVol(point) : 0.4);
     const def = meDef ? localPuppet : (remotes.get(defenderId) || {}).puppet;
-    if (def) def.flash(perfect ? 1 : 0.5);
+    if (def) { def.flash(perfect ? 1 : 0.5); def.flashHit(0xffffff); }
     audio.play(perfect ? 'clang' : 'block', vol);
+    if (point) {                                                     // clash visuals at the exact contact point
+      if (perfect) {                                                 // PERFECT parry: 360 degree cyan + gold burst and a big shock ring
+        view.spawnSparks(point, null, 0x00f5d4, 18, 'sphere'); view.spawnSparks(point, null, 0xffd24a, 14, 'sphere');
+        view.spawnClashWave(point, 0xffe38a, 1.6);
+      } else {                                                       // regular block: a short blue spray and a small ring
+        view.spawnSparks(point, null, 0x4d8dff, 8, 'sphere'); view.spawnClashWave(point, 0x4d8dff, 0.8);
+      }
+    }
     if (!perfect) { if (meDef) toast('BLOCKED', 0.7); return; }
-    if (mine) { hitStopT = Math.max(hitStopT, PARRY.hitStop); shakeAmp = Math.max(shakeAmp, PARRY.shakePerfect); }
+    if (mine) { hitStopT = Math.max(hitStopT, PARRY.hitStop); shakeAmp = Math.max(shakeAmp, PARRY.shakePerfect); punchFov(); flashEdge('cyan', 'ltrb'); }
     if (meDef) {                                            // counter window: dash and grapple are ready again at once
       me.dashCd = 0; me.grappleCd = 0;
       toast('PARRIED!', 1.0); startFlare('#fff3a0', '#00f5d4', '#7fffe9');
@@ -555,6 +578,9 @@ async function boot() {
   socket.on('slamFx', ({ attackerId, x, y, z }) => {        // Air Dive shockwave (everybody sees it, hit or not): expanding ring, camera shake, bass thump
     if (!joined) return;
     view.spawnShockwave(x, y, z, m(MELEE.diveRadius), 0.3);
+    const gl = bladeGlow(attackerId);
+    view.spawnSparks({ x, y: y + 0.08, z }, null, gl, 26, 'ground');           // radial ground spray
+    view.spawnClashWave({ x, y: y + 0.35, z }, gl, 1.9);
     const mine = attackerId === myId, f = feetPos(pv), near = mine ? 1 : Math.max(0, 1 - Math.hypot(x - f.x, z - f.z) / 25);
     audio.play('slam', mine ? 1 : Math.max(0.1, near));
     if (near > 0.05) shakeAmp = Math.max(shakeAmp, JUICE.shakeKO * (0.35 + 0.65 * near));
@@ -568,11 +594,118 @@ async function boot() {
   });
   function onDodged() {                                     // a server hit landed on you inside the dodge i-frames
     toast('DODGED!', 0.9); startFlare('#bff6ff', '#00e5ff', '#7fe9ff', JUICE.dodgeFlash);
+    flashEdge('white', 'ltrb');                             // Phase-Dodge: crisp white screen-edge flash
     audio.play('phase');
     if (localPuppet) localPuppet.flash(0.7);
   }
   function startFlare(col, glow, glow2, dur = PARRY.flareTime) { dodgeFlashT = flashDur = dur; flashCol = col; flashGlow = glow; flashGlow2 = glow2; }   // crosshair flare (dodge / parry)
   function setHp(h) { myHp = Math.max(0, Math.min(myMaxHp, Number(h) || 0)); }
+
+  // ================================================================ CLASH FX ================================================================
+  const PUNCH_T = 0.14, PUNCH_DEG = 3.5, COMBO_WINDOW = 3.5, POP_N = 10, POP_T = 0.9;
+  const _fp = new THREE.Vector3(), _fq = new THREE.Vector3();
+  const bladeGlow = (id) => (id === myId ? cos.glow : ((remotes.get(id) || {}).glow ?? 0xffffff));      // the attacker's blade energy colour
+  const bodyPos = (id) => { if (id === myId) { const f = feetPos(pv); return { x: f.x, y: f.y, z: f.z }; } const r = remotes.get(id); return r ? r.cur : null; };
+  const bladePitch = (k) => (k === 'cleaver' ? 0.82 : k === 'fang' ? 1.22 : 1);                       // Heavy Cleaver deeper, Twin Fang higher
+  function playSwing(type, vol, blade) {                    // the move-specific swing sound: horizontal slash / slide uppercut / air-dive whistle
+    if (type === 'uppercut') audio.play('uppercut', vol);
+    else if (type === 'slam') audio.play('dive', vol);
+    else audio.play('slash', vol, bladePitch(blade));
+  }
+  // contact point of a blade hit: the target's chest, nudged 0.4 m toward the attacker
+  function contactPoint(attId, tgtId) {
+    const t = bodyPos(tgtId); if (!t) return null;
+    const c = { x: t.x, y: t.y + 1.0, z: t.z }, a = bodyPos(attId);
+    if (a) { const dx = a.x - t.x, dz = a.z - t.z, d = Math.hypot(dx, dz); if (d > 0.01) { c.x += dx / d * 0.4; c.z += dz / d * 0.4; } }
+    return c;
+  }
+
+  // screen-edge flashes: 'l' 'r' 't' 'b' elements, restarted through a CSS animation class
+  const edgeEls = { l: el.fxEdge.querySelector('.e-l'), r: el.fxEdge.querySelector('.e-r'), t: el.fxEdge.querySelector('.e-t'), b: el.fxEdge.querySelector('.e-b') };
+  const EDGE_COL = { cyan: 'rgba(0,229,255,.8)', white: 'rgba(255,255,255,.9)', gold: 'rgba(251,191,36,.85)' };
+  function flashEdge(kind, sides) {
+    for (const k of sides) {
+      const e = edgeEls[k]; if (!e) continue;
+      e.style.setProperty('--c', EDGE_COL[kind]); e.classList.remove('on'); void e.offsetWidth; e.classList.add('on');
+    }
+  }
+  function sidesToward(pos) {                               // which screen edge a world position is on, relative to the camera
+    if (!pos) return 'ltrb';
+    _fq.set(pos.x, pos.y + 1, pos.z).applyMatrix4(view.camera.matrixWorldInverse);
+    if (Math.abs(_fq.x) > Math.abs(_fq.z) * 0.6) return _fq.x < 0 ? 'l' : 'r';
+    return _fq.z < 0 ? 't' : 'b';
+  }
+  function punchFov() { fovPunchT = PUNCH_T; }
+
+  // floating damage numbers: a pool of DOM nodes, projected from the target's world position every frame
+  const pops = [];
+  for (let i = 0; i < POP_N; i++) { const d = document.createElement('div'); d.className = 'dn'; el.floaters.appendChild(d); pops.push({ el: d, t: -1, r: null, x: 0, y: 0, z: 0, jx: 0 }); }
+  function addPopup(text, cls, r) {
+    let p = pops.find((q) => q.t < 0);
+    if (!p) p = pops.reduce((a, b) => (a.t > b.t ? a : b));
+    p.t = 0; p.r = r; p.x = r.cur.x; p.y = r.cur.y; p.z = r.cur.z; p.jx = (Math.random() * 2 - 1) * 30;
+    p.el.textContent = text; p.el.className = 'dn ' + cls; p.el.style.display = 'block';
+  }
+  function updatePopups(dt) {
+    const cam = view.camera, W = window.innerWidth, H = window.innerHeight;
+    for (const p of pops) {
+      if (p.t < 0) continue;
+      p.t += dt;
+      const k = p.t / POP_T;
+      if (k >= 1) { p.t = -1; p.el.style.display = 'none'; continue; }
+      const b = p.r ? p.r.cur : p, rise = 1 - Math.pow(1 - k, 2);
+      _fp.set(b.x, b.y + 2.15 + 0.9 * rise, b.z);
+      _fq.copy(_fp).applyMatrix4(cam.matrixWorldInverse);
+      if (_fq.z >= 0) { p.el.style.opacity = '0'; continue; }                    // behind the camera
+      _fp.project(cam);
+      const sx = (_fp.x * 0.5 + 0.5) * W + p.jx * k, sy = (-_fp.y * 0.5 + 0.5) * H;
+      const sc = k < 0.12 ? 0.6 + (k / 0.12) * 0.7 : 1.3 - 0.3 * Math.min(1, (k - 0.12) / 0.3);
+      p.el.style.opacity = String(k > 0.6 ? (1 - k) / 0.4 : 1);
+      p.el.style.transform = 'translate(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px) translate(-50%,-50%) scale(' + sc.toFixed(2) + ')';
+    }
+  }
+  function registerCombo(dmg) {                             // consecutive hits within 3.5 s
+    comboT = COMBO_WINDOW; comboHits++; comboDmg += dmg;
+    if (comboHits >= 2) {
+      const c = el.combo; c.textContent = comboHits + ' HIT \u00b7 ' + comboDmg + ' DMG';
+      c.classList.add('show'); c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop');
+    }
+  }
+
+  // everything a landed blade hit adds on top of the sound / knockback handling
+  function impactFx(attackerId, targetId, damage, kv, kill) {
+    const power = Math.min(1, damage / MELEE.maxDmg), heavy = damage >= JUICE.heavyDmg, gl = bladeGlow(attackerId);
+    const c = contactPoint(attackerId, targetId);
+    if (c) {
+      const l = Math.hypot(kv.x, kv.y, kv.z) || 1;
+      view.spawnSparks(c, { x: kv.x / l, y: kv.y / l, z: kv.z / l }, gl, 8 + Math.round(power * 12) + (kill ? 6 : 0));   // spray along the knockback direction, in the blade's glow colour
+      view.spawnClashWave(c, gl, 0.7 + power * 0.9 + (kill ? 0.5 : 0));
+    }
+    const tp = targetId === myId ? localPuppet : (remotes.get(targetId) || {}).puppet;
+    if (tp) tp.flashHit(kill || heavy ? 0xff2a3a : 0xffffff);                    // the struck hull pulses crimson (heavy) or white
+    if ((attackerId === myId || targetId === myId) && heavy) punchFov();
+    if (heavy || kill) {
+      if (targetId === myId) flashEdge('gold', sidesToward(bodyPos(attackerId)));   // heavy hit / KO against you: gold flash on the side it came from
+      else if (attackerId === myId) flashEdge('gold', 'ltrb');
+    }
+    if (attackerId === myId) {                                                   // your hit: floating number + combo
+      const r = remotes.get(targetId);
+      if (r) addPopup(kill ? 'KO!' : heavy ? '-' + damage + '!' : '-' + damage, kill ? 'ko' : heavy ? 'heavy' : '', r);
+      registerCombo(damage);
+    }
+  }
+
+  // per-frame screen FX: speed lines (fade in 520 -> 760 units / s, surge on lunges and dives), combo timeout, floating numbers
+  function updateFx(dt, spdUnits) {
+    const sk = Math.max(0, Math.min(1, (spdUnits - 520) / 240)), sm = sk * sk * (3 - 2 * sk);
+    const target = joined ? Math.max(sm * 0.6, me.lungeT > 0 ? 0.55 : 0, me.diving ? 0.95 : 0) : 0;
+    surge += (target - surge) * (1 - Math.exp(-(target > surge ? 14 : 5) * dt));
+    const sl = el.fxSpeed;
+    if (surge < 0.01) { if (sl.style.display !== 'none') sl.style.display = 'none'; }
+    else { if (sl.style.display !== 'block') sl.style.display = 'block'; sl.style.opacity = surge.toFixed(3); }
+    if (comboT > 0) { comboT -= dt; if (comboT <= 0) { comboHits = 0; comboDmg = 0; el.combo.classList.remove('show'); } }
+    updatePopups(dt);
+  }
 
   // ================================================================ LOADOUT LOBBY ================================================================
   const preview = createPreviewRenderer($('previewCanvas'), cos);
@@ -708,7 +841,11 @@ async function boot() {
     if (snap.attack && !down) snap.melee = meleeAim();
     const wasOnGround = pv.player.grounded;
     stepPlayer(me, snap, pv);
-    for (const e of me.sfx) { audio.play(e); if (e === 'dash' && localPuppet) localPuppet.flash(0.35); }   // a pulse on the pod marks the i-frames
+    for (const e of me.sfx) {
+      if (e === 'slash') playSwing(me.attackType, 1, cos.blade);                 // slash / uppercut / dive each have their own sound (the blade sets the slash pitch)
+      else audio.play(e);
+      if (e === 'dash' && localPuppet) localPuppet.flash(0.35);                // a pulse on the pod marks the i-frames
+    }
     if (me.slashEvt) {                                      // the swing started: ask the server to judge it (it owns cooldown, cone, reach, damage)
       const e = me.slashEvt; me.slashEvt = null;
       if (socket.connected) socket.emit('slash', { dir: { x: r3(e.dirX), z: r3(e.dirZ) }, speed: Math.round(e.speed), type: e.type });
@@ -843,6 +980,7 @@ async function boot() {
     if (frozen) hitStopT = Math.max(0, hitStopT - dt);
     else view.update(dt);                                   // floating blades, slash trails, hit flashes, speed glow, lean
 
+    const hadPunch = fovPunchApplied > 0; view.camera.fov -= fovPunchApplied; fovPunchApplied = 0;   // undo last frame's FOV punch first, so updateCamera never sees (or eases from) the punched value
     // chase camera: your capsule, or your tumbling torso while you are down
     const hv = pv, hSpeed = Math.hypot(me.vx, me.vz);
     let focus;
@@ -862,9 +1000,16 @@ async function boot() {
         shakeAmp *= Math.exp(-JUICE.shakeDecay * dt);
       } else shakeAmp = 0;
     }
+    {                                                       // FOV punch: +3.5 degrees snap-and-recover over 0.14 s, added AFTER updateCamera
+      let pn = 0;
+      if (fovPunchT > 0) { fovPunchT = Math.max(0, fovPunchT - dt); const kk = 1 - fovPunchT / PUNCH_T; pn = PUNCH_DEG * (kk < 0.3 ? kk / 0.3 : (1 - kk) / 0.7); }
+      if (pn > 0.001) { view.camera.fov += pn; view.camera.updateProjectionMatrix(); fovPunchApplied = pn; }
+      else if (hadPunch) view.camera.updateProjectionMatrix();
+    }
     view.setFocus(focus);
     audio.setMotion(hSpeed / SCALE, me.sliding && hv.player.grounded && !localRag);   // slide hiss + high-speed wind (loops follow the speed)
     updateHud(dt, hSpeed);
+    updateFx(dt, hSpeed / SCALE);
 
     view.renderer.render(view.scene, view.camera);
     requestAnimationFrame(frame);

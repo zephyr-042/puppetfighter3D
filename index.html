@@ -124,6 +124,33 @@
   #scoreboard .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .25); }
   #scoreboard .n { text-align: right; font-family: var(--mono); }
 
+  /* ---- CLASH FX overlay: speed lines, edge flashes, floating damage numbers, combo badge. pointer-events none, below the HUD panels, only opacity / transform animate (compositor-only). ---- */
+  #fxOverlay { position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; user-select: none; }
+  #speedLines { position: absolute; inset: -6%; display: none; opacity: 0; will-change: opacity, transform;
+    background:
+      repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0) 0deg 3.2deg, rgba(235,248,255,.55) 3.5deg 3.8deg, rgba(255,255,255,0) 4.1deg 7.7deg),
+      repeating-conic-gradient(from 1.3deg at 50% 50%, rgba(255,255,255,0) 0deg 6deg, rgba(190,235,255,.45) 6.2deg 6.45deg, rgba(255,255,255,0) 6.7deg 13deg);
+    -webkit-mask-image: radial-gradient(ellipse at center, transparent 36%, #000 86%); mask-image: radial-gradient(ellipse at center, transparent 36%, #000 86%);
+    animation: slflick .12s steps(2) infinite alternate; }
+  @keyframes slflick { from { transform: rotate(0deg) scale(1); } to { transform: rotate(1.6deg) scale(1.03); } }
+  #edgeFlash .e { position: absolute; opacity: 0; --c: rgba(255,255,255,.8); }
+  #edgeFlash .e.on { animation: edgeflash .34s ease-out; }
+  #edgeFlash .e-l { left: 0; top: 0; bottom: 0; width: 20vw; background: linear-gradient(90deg, var(--c), transparent); }
+  #edgeFlash .e-r { right: 0; top: 0; bottom: 0; width: 20vw; background: linear-gradient(270deg, var(--c), transparent); }
+  #edgeFlash .e-t { left: 0; right: 0; top: 0; height: 20vh; background: linear-gradient(180deg, var(--c), transparent); }
+  #edgeFlash .e-b { left: 0; right: 0; bottom: 0; height: 20vh; background: linear-gradient(0deg, var(--c), transparent); }
+  @keyframes edgeflash { 0% { opacity: 1; } 100% { opacity: 0; } }
+  #floaters .dn { position: absolute; left: 0; top: 0; display: none; white-space: nowrap; will-change: transform, opacity; font: 800 22px var(--font); letter-spacing: 1px; color: #fff;
+    text-shadow: 0 0 6px rgba(0,0,0,.85), 0 2px 0 rgba(0,0,0,.65); }
+  #floaters .dn.heavy { color: #fbbf24; font-size: 28px; text-shadow: 0 0 12px rgba(251,191,36,.85), 0 2px 0 #000; }
+  #floaters .dn.ko { color: #ff4d4d; font-size: 34px; letter-spacing: 3px; text-shadow: 0 0 14px rgba(251,191,36,.95), 0 0 3px #fbbf24, 0 2px 0 #000; }
+  #combo { position: absolute; left: 50%; top: calc(50% + 44px); transform: translateX(-50%); display: none; padding: 4px 12px; border-radius: 3px; white-space: nowrap;
+    font: 800 15px var(--font); letter-spacing: 2.5px; color: #fbbf24; background: var(--glass); border: 1px solid rgba(251,191,36,.35); border-bottom: 2px solid #fbbf24;
+    text-shadow: 0 0 10px rgba(251,191,36,.6); box-shadow: 0 6px 22px rgba(0,0,0,.45); }
+  #combo.show { display: block; }
+  #combo.pop { animation: combopop .18s ease-out; }
+  @keyframes combopop { 0% { transform: translateX(-50%) scale(1.45); } 100% { transform: translateX(-50%) scale(1); } }
+
   /* ---- LOBBY: dusk wash over the live arena, a two-column frosted-glass panel in front ---- */
   #overlay { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
     background:
@@ -190,6 +217,12 @@
 <div id="grappleStatus" class="hud"></div>
 <div id="hitmarker" class="hud"><i></i><i></i><i></i><i></i></div>
 <div id="hurt" class="hud"></div>
+<div id="fxOverlay" aria-hidden="true">
+  <div id="speedLines"></div>
+  <div id="edgeFlash"><div class="e e-l"></div><div class="e e-r"></div><div class="e e-t"></div><div class="e e-b"></div></div>
+  <div id="floaters"></div>
+  <div id="combo"></div>
+</div>
 <div id="killFeed" class="hud"></div>
 <div id="hpBox" class="hud">
   <div class="top"><span>PULSE</span><b><span id="hpNum">100</span><small>HP</small></b><span id="koNum">KO 0</span></div>

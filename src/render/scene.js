@@ -9,6 +9,8 @@
 //   trail    aura = the blade edge brightens / widens with speed (nothing grows backward from the hilt) | wings = twin side contrails above 450 units / s | dual = a second blade ignites out of the hilt
 //   color = armour tint, glow = energy colour (blade, core rings, trails)
 // createPreviewRenderer(canvas, cosmetics) renders a live turntable puppet (the lobby preview) on its own canvas.
+// CLASH FX (createScene): spawnSparks(pos, dir, color, count, mode) = ONE pooled InstancedMesh of 48 glowing streaks (1 draw call, no shadows; fade by colour, shrink by scale),
+// spawnClashWave(pos, color, scale) = a pool of 6 billboard shock-ring + core-flash groups (0.22 s). puppet.flashHit(color) pulses the hull for 0.09 s. All of it is pooled: nothing allocates per hit.
 // LOOK: bright, crisp, sunlit architecture (Mirror's Edge / War Games daylight). ~85 % calm neutral limestone / slate / concrete, ~15 % runner-vision accents. A clear morning sky
 // gradient, bright horizon mist, balanced daylight (cool hemisphere fill + a warm-white sun high in the sky) and PROCEDURAL surface textures generated once at startup (warm
 // poured-concrete floor with expansion seams, brushed panel texture on every box / ramp). Runner-vision accents are PAINTED bands: crimson-terracotta strips on every wall-run panel,
@@ -143,7 +145,7 @@ export function buildRampGeometry(r) {
 // Hierarchy:  pod (origin = pod CENTRE; position / quaternion driven by setFeet + setYaw, or by ragdoll.js while tumbling)
 //               └ mount (origin = FEET: y = -height / 2)  ├ body, chest ring, visor ring, slits   ├ bladeRig (hilt + blade + edge + aura + dual tail)   ├ wings   └ trail crescent
 // Pod-local axes: +Z = the way the pod faces, -X = its right side. The chassis are rotation-symmetric; only the blade shows the facing.
-const ARMOR_DARKEN = 0.5, CORE_EMISSIVE = 0.65, BLADE_EMISSIVE = 2.2, FLASH_TIME = 0.18;
+const ARMOR_DARKEN = 0.5, CORE_EMISSIVE = 0.65, BLADE_EMISSIVE = 2.2, FLASH_TIME = 0.18, HIT_PULSE_TIME = 0.09;
 const DARK_STEEL = new THREE.Color(0x10141b), WHITE = new THREE.Color(0xffffff), Y_AXIS = new THREE.Vector3(0, 1, 0);
 
 // Floating energy blade (metres, mount / feet space). The hilt hovers at `pivot` = off the RIGHT side (x -0.55), shoulder height (y 1.05), slightly forward (z 0.2).
@@ -262,6 +264,7 @@ function makeTrail(color, out) {
 //   setSpeed(units / s)  horizontal speed -> blade charge glow + speed trail;   setLean(x, z)  target lean (world-space, |l| <= JUICE.tiltMax rad, the pod leans toward +l, pivoting about its FEET, eased)
 //   setMode('pod' | 'ragdoll' | 'hidden')                              - 'ragdoll': ragdoll.js drives `pod` (syncRagdollMeshes(rag, puppet.pod, out)); setFeet / setYaw are then not called
 //   setGuard(0 | 1 | 2)  parry guard: 0 = down, 1 = regular block (soft blue barrier), 2 = PERFECT parry window (bright cyan); the blade snaps horizontally in front of the pod
+//   flashHit(color)  0.09 s hull pulse when struck / parried (white by default, crimson for heavy hits)
 //   setAttack(p, type)  p in 0..1 = swing progress (1 - attackT / MELEE.attackTime), -1 = no swing; type 'uppercut' = the vertical, rolled low -> high sweep (Slice M3), anything else the horizontal slash;   flash(power)  hit flash;   update(dt)  called by view.update(dt)
 function createPuppet(scene, cosmetics) {
   const sg = getShared();
@@ -335,6 +338,7 @@ function createPuppet(scene, cosmetics) {
   let guardState = 0, guardA = 0, guardC = 0;                                // guard: requested state (0 / 1 / 2), eased 0..1 amount, eased 0..1 'perfect' colour mix
   let cos = cos0, trailType = cos0.trail, bodyR = bp0.R, chestF = bp0.chestF, visorF = bp0.visorF;
   const phase = Math.random() * 6.28;
+  let hitT = 0, hitOn = false; const hitCol = new THREE.Color(1, 1, 1);   // flashHit: a 0.09 s hull pulse in `hitCol` (white / crimson)
   // pod pose = lean * yaw, pivoting about the FEET: the centre sits curH / 2 up the leaned axis, so the soles stay planted while the top leans into the run
   function applyPose() {
     _yawQ.setFromAxisAngle(Y_AXIS, yaw);
@@ -398,6 +402,16 @@ function createPuppet(scene, cosmetics) {
     if (flashT > 0) {
       flashT = Math.max(0, flashT - dt);
       const f = (flashT / FLASH_TIME) * flashPow;
+      armor.emissive.setScalar(f * 0.8); core.emissiveIntensity = CORE_EMISSIVE + f * 2.5;
+    }
+    // hit pulse (flashHit): the hull emissive snaps to hitCol and decays over HIT_PULSE_TIME, on top of the longer white flash above
+    if (hitT > 0) {
+      hitT = Math.max(0, hitT - dt); hitOn = true;
+      const h = hitT / HIT_PULSE_TIME;
+      armor.emissive.copy(hitCol).multiplyScalar(0.35 + 0.95 * h); core.emissiveIntensity = Math.max(core.emissiveIntensity, CORE_EMISSIVE + 1.6 * h);
+    } else if (hitOn) {
+      hitOn = false;
+      const f = flashT > 0 ? (flashT / FLASH_TIME) * flashPow : 0;
       armor.emissive.setScalar(f * 0.8); core.emissiveIntensity = CORE_EMISSIVE + f * 2.5;
     }
     // speed charge: blade glow 0.6 -> 2.4 over chargeFrom -> chargeTo (the full-lethal-slash speed). Speed is smoothed so the glow breathes, never pops.
@@ -518,6 +532,7 @@ function createPuppet(scene, cosmetics) {
     setAttack(v, type) { attackP = v; if (type) attackType = type; },
     setGuard(v) { guardState = v | 0; },
     flash(power = 1) { flashT = FLASH_TIME; flashPow = power; },
+    flashHit(color) { hitCol.set(color == null ? 0xffffff : color); hitT = HIT_PULSE_TIME; },   // struck / parried: brief white (or crimson) hull pulse
     update
   };
   return api;
@@ -826,7 +841,99 @@ export function createScene() {
       if (kk >= 1) { for (const o of [sw.ring, sw.inner, sw.disc]) { scene.remove(o); o.material.dispose(); } shocks.splice(i, 1); }
     }
   }
-  function update(dt) { for (const pu of puppets) pu.update(dt); updateShocks(dt); }
+  // ---- CLASH FX (all pooled, zero allocation per hit) ----------------------------------------------------------------------------------------------------
+  // Sparks: ONE InstancedMesh of 48 streaks = 1 draw call. Additive material, so "fading" is the instance colour going to black and the streak shrinking; no per-instance alpha needed.
+  // mode 'cone' = a spray around `dir` (knockback direction), 'sphere' = a 360 degree burst, 'ground' = a radial spray along the floor (dive-slam touchdown).
+  const SPARK_N = 48, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
+  const sparkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.02, 0.02, 0.4),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }), SPARK_N);
+  sparkMesh.frustumCulled = false; sparkMesh.castShadow = false; sparkMesh.receiveShadow = false; sparkMesh.renderOrder = 5;
+  const sPos = new Float32Array(SPARK_N * 3), sVel = new Float32Array(SPARK_N * 3), sCol = new Float32Array(SPARK_N * 3), sLife = new Float32Array(SPARK_N), sMax = new Float32Array(SPARK_N);
+  const sM = new THREE.Matrix4(), sQ = new THREE.Quaternion(), sV = new THREE.Vector3(), sS = new THREE.Vector3(), sP = new THREE.Vector3(), sC = new THREE.Color();
+  for (let i = 0; i < SPARK_N; i++) { sM.compose(sP.set(0, -999, 0), sQ.identity(), ZERO_S); sparkMesh.setMatrixAt(i, sM); sparkMesh.setColorAt(i, sC.setRGB(0, 0, 0)); }
+  scene.add(sparkMesh);
+  let sparkHead = 0, sparksLive = 0;
+  const rnd2 = () => Math.random() * 2 - 1;
+  // pos = {x, y, z} metres; dir = {x, y, z} (any length; null = up); color = hex number or THREE.Color
+  function spawnSparks(pos, dir, color, count = 12, mode = 'cone') {
+    const base = new THREE.Color(color == null ? 0xffffff : color).lerp(WHITE, 0.3);
+    let bx = 0, by = 1, bz = 0;
+    if (dir) { const l = Math.hypot(dir.x, dir.y, dir.z) || 1; bx = dir.x / l; by = dir.y / l; bz = dir.z / l; }
+    for (let k = 0; k < count; k++) {
+      const i = sparkHead; sparkHead = (sparkHead + 1) % SPARK_N;
+      let dx, dy, dz, sp, life = 0.28 + Math.random() * 0.24, ox = 0, oz = 0;
+      if (mode === 'sphere') {
+        dx = rnd2(); dy = rnd2(); dz = rnd2(); const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 5 + Math.random() * 8;
+      } else if (mode === 'ground') {
+        const a = Math.random() * 6.2832; dx = Math.cos(a); dz = Math.sin(a); dy = 0.1 + Math.random() * 0.3; sp = 6 + Math.random() * 8; ox = dx * 0.4; oz = dz * 0.4; life += 0.1;
+      } else {
+        dx = bx + rnd2() * 0.6; dy = by + rnd2() * 0.6; dz = bz + rnd2() * 0.6; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 6 + Math.random() * 9;
+      }
+      sPos[i * 3] = pos.x + ox; sPos[i * 3 + 1] = pos.y; sPos[i * 3 + 2] = pos.z + oz;
+      sVel[i * 3] = dx * sp; sVel[i * 3 + 1] = dy * sp; sVel[i * 3 + 2] = dz * sp;
+      const v = 0.75 + 0.25 * Math.random();
+      sCol[i * 3] = base.r * v; sCol[i * 3 + 1] = base.g * v; sCol[i * 3 + 2] = base.b * v;
+      sLife[i] = sMax[i] = life;
+    }
+    sparksLive = SPARK_N;                                              // wake the updater (it goes back to sleep when every streak is dead)
+  }
+  function updateSparks(dt) {
+    if (!sparksLive) return;
+    let live = 0;
+    const drag = Math.exp(-2.4 * dt);
+    for (let i = 0; i < SPARK_N; i++) {
+      if (sMax[i] <= 0) continue;
+      sLife[i] -= dt;
+      if (sLife[i] <= 0) { sMax[i] = 0; sM.compose(sP.set(0, -999, 0), sQ.identity(), ZERO_S); sparkMesh.setMatrixAt(i, sM); sparkMesh.setColorAt(i, sC.setRGB(0, 0, 0)); continue; }
+      live++;
+      const i3 = i * 3;
+      sVel[i3] *= drag; sVel[i3 + 1] = sVel[i3 + 1] * drag - 9 * dt; sVel[i3 + 2] *= drag;
+      sPos[i3] += sVel[i3] * dt; sPos[i3 + 1] += sVel[i3 + 1] * dt; sPos[i3 + 2] += sVel[i3 + 2] * dt;
+      if (sPos[i3 + 1] < 0.01) { sPos[i3 + 1] = 0.01; sVel[i3 + 1] = Math.abs(sVel[i3 + 1]) * 0.2; }
+      const f = sLife[i] / sMax[i], spd = Math.hypot(sVel[i3], sVel[i3 + 1], sVel[i3 + 2]);
+      if (spd > 0.01) sQ.setFromUnitVectors(Z_AXIS, sV.set(sVel[i3] / spd, sVel[i3 + 1] / spd, sVel[i3 + 2] / spd));
+      sS.set(0.35 + 0.65 * f, 0.35 + 0.65 * f, Math.min(1.6, 0.25 + spd * 0.07) * (0.4 + 0.6 * f));
+      sM.compose(sP.set(sPos[i3], sPos[i3 + 1], sPos[i3 + 2]), sQ, sS);
+      sparkMesh.setMatrixAt(i, sM);
+      const g = Math.pow(f, 0.6) * 1.3;
+      sparkMesh.setColorAt(i, sC.setRGB(sCol[i3] * g, sCol[i3 + 1] * g, sCol[i3 + 2] * g));
+    }
+    sparksLive = live;
+    sparkMesh.instanceMatrix.needsUpdate = true; if (sparkMesh.instanceColor) sparkMesh.instanceColor.needsUpdate = true;
+  }
 
-  return { renderer, scene, camera, addPuppet, update, spawnShockwave, setItMarker, setFocus, setGrapple };
+  // Clash waves: 6 pooled groups (a camera-facing shock ring + a core flash sphere), 0.22 s expand + fade. Drawn on top (depthTest off) so a clash is readable even inside the pods.
+  const WAVE_N = 6, WAVE_T = 0.22;
+  const waveRingGeo = new THREE.RingGeometry(0.8, 1, 40), waveCoreGeo = new THREE.SphereGeometry(1, 12, 8);
+  const waves = [];
+  for (let i = 0; i < WAVE_N; i++) {
+    const mk = () => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.NormalBlending, depthWrite: false, depthTest: false, toneMapped: false, fog: false });
+    const ringMat = mk(), coreMat = mk(), grp = new THREE.Group(), ring = new THREE.Mesh(waveRingGeo, ringMat), core = new THREE.Mesh(waveCoreGeo, coreMat);
+    for (const o of [ring, core]) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; o.renderOrder = 6; }
+    grp.add(ring); grp.add(core); grp.visible = false; scene.add(grp);
+    waves.push({ grp, ring, core, ringMat, coreMat, t: -1, s: 1 });
+  }
+  // pos = {x, y, z} metres (the contact point); color = hex / THREE.Color; scale ~ 1 = a 1.75 m ring
+  function spawnClashWave(pos, color, scale = 1) {
+    let w = waves.find((q) => q.t < 0);
+    if (!w) w = waves.reduce((a, b) => (a.t > b.t ? a : b));            // all busy: recycle the oldest
+    const c = new THREE.Color(color == null ? 0xffffff : color);
+    w.ringMat.color.copy(c).lerp(WHITE, 0.25); w.coreMat.color.copy(c).lerp(WHITE, 0.7);
+    w.grp.position.set(pos.x, pos.y, pos.z); w.t = 0; w.s = scale; w.grp.visible = true;
+  }
+  function updateWaves(dt) {
+    for (const w of waves) {
+      if (w.t < 0) continue;
+      w.t += dt;
+      const k = w.t / WAVE_T;
+      if (k >= 1) { w.t = -1; w.grp.visible = false; continue; }
+      const e = 1 - Math.pow(1 - k, 3);
+      w.grp.quaternion.copy(camera.quaternion);                          // the ring always faces the camera
+      w.ring.scale.setScalar((0.25 + 1.5 * e) * w.s); w.ringMat.opacity = 0.85 * Math.pow(1 - k, 1.5);
+      w.core.scale.setScalar((0.3 + 0.45 * e) * w.s); w.coreMat.opacity = 0.9 * Math.pow(1 - k, 2.5);
+    }
+  }
+  function update(dt) { for (const pu of puppets) pu.update(dt); updateShocks(dt); updateSparks(dt); updateWaves(dt); }
+
+  return { renderer, scene, camera, addPuppet, update, spawnShockwave, spawnSparks, spawnClashWave, setItMarker, setFocus, setGrapple };
 }
