@@ -32,15 +32,17 @@ export const LOADOUTS = {
     fang:    { name: 'Twin Fang',     short: 'Fang',    desc: 'Rapid, snappy lunge, but short reach and softer hits.',            reachMult: 0.85, cdMult: 0.72, dmgMult: 0.82, knockMult: 0.88, lungeMult: 1.22 },
   },
   trails: {                                                       // cosmetic only (no stats)
-    aura:  { name: 'Edge Surge',           short: 'Edge Surge',     desc: 'The blade edge brightens and widens with speed.' },
+    aura:  { name: 'Edge Surge',           short: 'Edge Surge',     desc: 'A plasma sheath hugs the blade edge and thickens with speed.' },
     wings: { name: 'Thruster Contrails',   short: 'Wing Contrails', desc: 'Twin contrails stream off the pod above 450 speed.' },
     dual:  { name: 'Dual-Blade Overdrive', short: 'Dual Overdrive', desc: 'A second blade ignites out of the hilt as you speed up.' },
   },
 };
 
-export const ARMOR_SWATCHES = [0x5ee6ff, 0xff6b6b, 0xffb347, 0xa3e635, 0xc084fc, 0xf472b6, 0xe2e8f0, 0x64748b];
+// Armour swatches: crisp architectural tones. Pure White and Pitch Black lead the list; everything else is a clean, saturated, non-muddy mid-tone.
+// (#f8fafc white, #0c0e12 black, #dc2626 crimson, #2563eb cobalt, #10b981 emerald, #f59e0b amber gold, #7c3aed violet, #475569 titanium slate)
+export const ARMOR_SWATCHES = [0xf8fafc, 0x0c0e12, 0xdc2626, 0x2563eb, 0x10b981, 0xf59e0b, 0x7c3aed, 0x475569];
 export const GLOW_SWATCHES  = [0x00e5ff, 0xff3d6e, 0xffaa00, 0x7cff6b, 0xb44dff, 0xff4df0, 0xffffff, 0x4d8dff];
-export const DEFAULT_COSMETICS = Object.freeze({ body: 'pod', blade: 'katana', trail: 'aura', color: 0x5ee6ff, glow: 0x00e5ff });
+export const DEFAULT_COSMETICS = Object.freeze({ body: 'pod', blade: 'katana', trail: 'aura', color: 0x2563eb, glow: 0x00e5ff });
 
 const has = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
 const cleanInt = (c, fallback) => (Number.isInteger(c) && c >= 0 && c <= 0xffffff ? c : fallback);

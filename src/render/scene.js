@@ -4,11 +4,12 @@
 // while `attackP` runs (setAttack). The pod is speed-charged (blade glow 0.6 -> 2.4 as horizontal speed climbs 300 -> 760 units / s) and leans up to 0.22 rad into its movement / dodge
 // direction. The pod is also the ragdoll: when the pod tumbles, physics/ragdoll.js drives this very same `pod` group (one rigid body, no limbs), so nothing ever shape-shifts.
 // LOADOUT COSMETICS (src/config.js LOADOUTS): every puppet is built from a `cosmetics` object { body, blade, trail, color, glow } (setCosmetics re-skins it in place):
-//   chassis  pod = "Vanguard Pod" tactical drop-pod (rounded armoured core, 12 segmented cowl plates, recessed visor slit, lower thruster skirt, glowing rear exhaust ring)
-//            monolith = beveled hex prism with vertical energy slits (unchanged)
+//   chassis  LAYERED GHOST-STYLE SHELLS on all three: a dark inner core (emissive energy tint) wrapped by SEPARATED outer armour plates floating ~0.035 m off it, so glowing seams show in every gap.
+//            monolith = "Hex Monolith": 1.8 m hex core + six heavy outer plates (one per face, glowing vertical channels at every corner), angled shoulder pauldrons, a stepped crown cap and a reinforced thruster plinth
+//            interceptor = "Aero Spindle": forward-tapered fuselage core under four tiers of split delta shell plates (glowing seams between every plate), two swept razor fins angled down, pointed chevron nose visor, twin rear micro-thruster nozzles that flare with speed
 //            interceptor = "Aero Spindle" swept-wing hull (forward-tapered fuselage, two swept razor stabilizer fins angled down, pointed chevron nose visor, twin rear micro-thruster nozzles that flare with speed)
 //   blade    katana = "Cyber Katana" (curved single edge, needle tip, slotted tsuba, glowing fuller) | cleaver = "Heavy Cleaver" (asymmetric buster blade: dark-titanium spine, diagonal buster tip,
-//            two glowing heat vents, ONE cutting edge on the front) | fang = "Twin Fang" (two parallel plasma prongs with a clean gap, swept knuckle guard)
+//   trail    aura = "Edge Surge": a translucent plasma SHEATH sculpted to each blade's own edge (katana: curved edge + tapered tip, cleaver: full front edge + diagonal buster tip, fang: one sheath around EACH prong); it ignites hilt -> tip and thickens outward as speed climbs 300 -> 760 (the blade mesh is NEVER scaled)
 //   trail    aura = "Edge Surge": a razor-thin plasma edge-flare along the FRONT cutting edge that ignites hilt -> tip and extends past the tip as speed climbs 300 -> 760 (the blade mesh is NEVER scaled)
 //            wings = "Thor Helmet Wings": winged temple crests at (+-0.36, 1.48, -0.05) swept up / back 28 deg; compact metal fins below 380 u/s, 3 layered plasma feathers fan out and grow 0.22 -> 0.85 m over 400 -> 760
 //            dual = "Dual-Blade Overdrive": a second plasma blade ignites out of a pommel emitter ring 0.36 m behind the grip, past a second hilt, so it never touches the first hilt / guard
@@ -152,7 +153,7 @@ export function buildRampGeometry(r) {
 //               └ mount (origin = FEET: y = -height / 2)  ├ body, chest ring, visor, slits, detail armour + glow (squashed with the body)   ├ bladeRig (hilt / guard hardware + blade + edge + edge flare + dual tail)
 //                                                          ├ thruster flares   ├ helmet-wing crests + feathers   └ trail crescent
 // Pod-local axes: +Z = the way the pod faces, -X = its right side. The Vanguard Pod and the Monolith are rotation-symmetric; the Aero Spindle has a nose (+Z) and fins; the blade shows the facing.
-const ARMOR_DARKEN = 0.5, CORE_EMISSIVE = 0.65, BLADE_EMISSIVE = 2.2, FLASH_TIME = 0.18, HIT_PULSE_TIME = 0.09;
+const ARMOR_DARKEN = 0.06, INNER_EMISSIVE = 0.55, CORE_EMISSIVE = 0.65, BLADE_EMISSIVE = 2.2, FLASH_TIME = 0.18, HIT_PULSE_TIME = 0.09;
 const DARK_STEEL = new THREE.Color(0x10141b), WHITE = new THREE.Color(0xffffff), Y_AXIS = new THREE.Vector3(0, 1, 0);
 
 // Floating energy blade (metres, mount / feet space). The hilt hovers at `pivot` = off the RIGHT side (x -0.55), shoulder height (y 1.05), slightly forward (z 0.2).
@@ -177,7 +178,7 @@ const UPPER = { x: -0.3 };                                                  // u
 
 // speed-charge trail tuning (units / s, the same scale as JUICE.chargeFrom / chargeTo = 300 / 760)
 const WINGS = { x: 0.36, y: 1.48, z: -0.05, sweep: THREE.MathUtils.degToRad(28), lowTo: 380, fanFrom: 400, fanTo: 760, lenMin: 0.22, lenMax: 0.85, lens: [1, 0.8, 0.62], widths: [0.115, 0.095, 0.075] };
-const FLARE_EXT = 0.3;                                                      // metres the Edge Surge flare reaches past the blade tip at full charge
+const SHEATH = { off: 0.01, offGain: 0.075, th: 0.032, thGain: 0.028, inset: 0.014, step: 0.06 };   // Edge Surge sheath (metres): outward thickness / lateral half-thickness at charge 0 and the extra at full charge
 const TAIL_Z = -0.62;                                                       // Dual Overdrive: the second blade's origin (behind the grip, past pommel + emitter ring + second hilt)
 const TITANIUM = 0x343a46;
 
@@ -242,12 +243,12 @@ function extrudeBlade(shape, thick) {                                    // thic
 }
 const extrudeXY = (shape, depth, zc) => new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false }).translate(0, 0, zc - depth / 2);   // plate in the XY plane (guards), thickness along Z
 
-// ---- blades: each type builds { blade (energy body), edge (white-hot lines + glowing parts), spine (dark titanium), guard (titanium), glow, flare (cutting-edge centreline) } -------------
+// ---- blades: each type builds { blade (energy body), edge (white-hot lines + glowing parts), spine (dark titanium), guard (titanium), glow, sheath (Edge Surge outline paths) } -------------
 // `b` = how far the tang reaches behind the shape origin (the real blade overlaps its hilt; the Dual Overdrive tail uses ~0 so nothing pokes back into the second hilt).
 function buildBlade(type, b) {
   const st = BLADE_STYLES[type] || BLADE_STYLES.katana, L = st.len, w = st.half, T = BLADE.thick;
   const edge = [], spine = [], guard = [], glow = [];
-  let blade, flare;
+  let blade, sheath;
   if (type === 'cleaver') {
     // Heavy Cleaver: asymmetric buster blade. Spine (-Y) = thick dark titanium bar that runs out past the energy body into a diagonal buster point;
     // the ONLY cutting edge is the front (+Y) one; two heat vents are cut into a titanium ricasso plate near the hilt.
@@ -264,7 +265,7 @@ function buildBlade(type, b) {
     edge.push(extrudeBlade(ribbon([[0.14 * L, hw - 0.017], [0.8 * L, hw - 0.017], [0.945 * L, -hw + 0.1]], 0.03), T * 1.7));   // the single cutting edge: front + the diagonal chop
     guard.push(extrudeXY(poly([[-0.09, -0.21], [0.09, -0.21], [0.11, -0.12], [0.11, 0.1], [0, 0.14], [-0.11, 0.1], [-0.11, -0.12]]), 0.07, -0.005));
     glow.push(new THREE.BoxGeometry(0.15, 0.024, 0.012).translate(0, -0.06, 0.032), new THREE.BoxGeometry(0.12, 0.02, 0.012).translate(0, -0.15, 0.032));
-    flare = [[0.12 * L, hw], [0.82 * L, hw], [0.965 * L, -hw + 0.11], [L, -hw]];
+    sheath = [{ p: 2.6, pts: [[0.12 * L, hw], [0.82 * L, hw], [0.965 * L, -hw + 0.1], [L, -hw]] }];   // whole front edge + the diagonal buster tip, ending at the spine tip (nothing sticks out past it)
   } else if (type === 'fang') {
     // Twin Fang: two parallel prongs, a clean negative-space gap down the middle, a swept knuckle guard
     const pw = w * 0.42, c = w * 0.85, e = c + pw;
@@ -277,7 +278,10 @@ function buildBlade(type, b) {
     guard.push(barGeo([0, -0.2, -0.02], [0, 0.2, -0.02], 0.05, 0.04));
     guard.push(barGeo([0, -0.19, -0.02], [0, -0.12, -0.34], 0.045, 0.03), barGeo([0, 0.19, -0.02], [0, 0.12, -0.34], 0.045, 0.03));   // swept-back knuckle arms
     glow.push(barGeo([0, -0.16, 0.016], [0, 0.16, 0.016], 0.02, 0.012));
-    flare = [[0.05, e], [0.88 * L, e], [L, c]];
+    sheath = [1, -1].map((sg) => {                                    // one sheath wrapping EACH prong: outer edge -> tip -> inner edge (mirrored + reversed so both stay clockwise)
+      const pts = [[0.05, e], [0.88 * L, e], [L, c], [0.86 * L, c - pw], [0.22 * L, c - pw]].map(([x, y]) => [x, y * sg]);
+      return { p: 1.7, pts: sg > 0 ? pts : pts.reverse() };
+    });
   } else {
     // Cyber Katana: sleek curved single-edged blade (edge on +Y, the tip bows toward the edge), needle tip, slotted tsuba, glowing fuller groove
     const N = 26, prof = (t) => (t < 0.62 ? 1 : Math.pow(Math.max(0, 1 - (t - 0.62) / 0.38), 1.8)), cur = (t) => 0.075 * t * t;
@@ -293,9 +297,13 @@ function buildBlade(type, b) {
     guard.push(extrudeXY(tsuba, 0.03, 0));
     guard.push(new THREE.CylinderGeometry(0.062, 0.068, 0.05, 10).rotateX(Math.PI / 2).translate(0, 0, -0.045));                                                  // habaki collar
     glow.push(new THREE.TorusGeometry(0.078, 0.011, 6, 24).translate(0, 0, 0.03));
-    flare = []; for (let i = 1; i <= N; i++) { const t = i / N, p = prof(t); flare.push([t * L, cur(t) + w * p]); }
+    {                                                                       // the whole curved cutting edge to the needle tip, then a short wrap back along the underside of the tip
+      const up = []; for (let i = 1; i <= N; i++) { const t = i / N; up.push([t * L, cur(t) + w * prof(t)]); }
+      const lo = []; for (const t of [0.97, 0.94, 0.9, 0.86, 0.82]) lo.push([t * L, cur(t) - 0.5 * w * prof(t)]);
+      sheath = [{ p: 1.36, pts: up.concat(lo) }];
+    }
   }
-  return { blade, edge: mergeGeos(edge), spine: mergeGeos(spine), guard: guard.length ? mergeGeos(guard) : null, glow: glow.length ? mergeGeos(glow) : null, flare };
+  return { blade, edge: mergeGeos(edge), spine: mergeGeos(spine), guard: guard.length ? mergeGeos(guard) : null, glow: glow.length ? mergeGeos(glow) : null, sheath };
 }
 
 // Shared (never disposed) geometry caches
@@ -322,42 +330,67 @@ function getBlade(type) {
     blade: mb.blade,
     edge: mergeGeos([mb.edge, mb.glow].filter(Boolean)),
     hw: mergeGeos([mb.spine, mb.guard, sg.hilt].filter(Boolean)),          // dark-titanium hardware: spine, guard, hilt = ONE mesh
-    flare: mb.flare,
+    sheath: mb.sheath,
     tail: { blade: tb.blade, edge: tb.edge, hw: tb.spine },
   };
   bladeCache.set(type, out);
   return out;
 }
 
-// Edge Surge flare: a razor-thin curved plasma ribbon (a tiny 3-vertex "roof" per section) laid along the FRONT cutting edge, continuing FLARE_EXT metres past the tip.
-// It never touches the blade mesh: update() only rewrites the per-vertex alpha so the glow ignites from the hilt toward the tip and then reaches past it as charge climbs.
-function makeFlare(pts, color) {
-  const P = [pts[0]];
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i], k = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.07));
-    for (let j = 1; j <= k; j++) P.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k]);
+// Edge Surge SHEATH: a translucent plasma envelope that hugs the exact outline of each blade's cutting edge (katana: curved edge + tapered tip, cleaver: front edge + diagonal buster tip,
+// fang: one sheath around EACH prong). Every outline path is resampled; each section is a 5-vertex lens: an apex floating `off` outside the edge, two flank vertices half way, and two base
+// vertices tucked slightly INSIDE the blade. The blade mesh is never touched or scaled. updateSheath() re-offsets the vertices (thickness grows with charge) and rewrites the per-vertex alpha so
+// the glow ignites hilt -> tip. Path coordinates: x = along the blade (-> +Z), y = across it (-> Y). Paths run clockwise (blade body on the right), so the LEFT normal points outward.
+function makeSheath(paths, color) {
+  const hot = color.clone().lerp(WHITE, 0.55);
+  let xmax = 0.0001;
+  for (const { pts } of paths) for (const q of pts) xmax = Math.max(xmax, q[0]);
+  const E = [], Nn = [], WP = [], U = [], idx = [];
+  for (const { pts, p } of paths) {
+    const Q = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {                                // keep every original vertex (the tip), subdivide the long runs
+      const a = pts[i - 1], b = pts[i], k = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / SHEATH.step));
+      for (let j = 1; j <= k; j++) Q.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k]);
+    }
+    const M = Q.length, segT = [], segN = [];
+    for (let i = 0; i < M - 1; i++) {
+      let tx = Q[i + 1][0] - Q[i][0], ty = Q[i + 1][1] - Q[i][1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+      segT.push([tx, ty]); segN.push([-ty, tx]);
+    }
+    const base = E.length;
+    for (let i = 0; i < M; i++) {
+      const n0 = segN[Math.max(0, i - 1)], n1 = segN[Math.min(M - 2, i)];
+      let nx = n0[0] + n1[0], ny = n0[1] + n1[1]; const nl = Math.hypot(nx, ny);
+      if (nl < 0.3) { const t0 = segT[Math.max(0, i - 1)]; nx = t0[0]; ny = t0[1]; }   // a hairpin (needle tip): point straight out along the incoming direction
+      else { nx /= nl; ny /= nl; }
+      const u = clamp01(Q[i][0] / xmax);
+      E.push(Q[i]); Nn.push([nx, ny]); U.push(u);
+      WP.push(0.2 + 0.8 * Math.pow(Math.sin(Math.PI * Math.pow(u, p)), 0.9));   // fattest where the edge does its cutting, tapering toward the hilt end and the tip
+    }
+    for (let i = 0; i < M - 1; i++) {                                     // 4 strips per segment: apex-flank R, apex-flank L, flank R-base R, flank L-base L
+      const a = (base + i) * 5, b = a + 5;
+      for (const [v, w] of [[0, 1], [0, 2], [1, 3], [2, 4]]) idx.push(a + v, a + w, b + w, a + v, b + w, b + v);
+    }
   }
-  const tip = P[P.length - 1];
-  for (let j = 1; j <= 5; j++) P.push([tip[0] + FLARE_EXT * j / 5, tip[1]]);
-  const M = P.length, S = new Float32Array(M), pos = new Float32Array(M * 9), col = new Float32Array(M * 12), idx = [];
-  let acc = 0;
-  for (let i = 1; i < M; i++) { acc += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); S[i] = acc; }
-  for (let i = 0; i < M; i++) S[i] /= acc;
-  const hot = color.clone().lerp(WHITE, 0.6);
-  for (let i = 0; i < M; i++) {
-    const a = P[Math.max(0, i - 1)], b = P[Math.min(M - 1, i + 1)];
-    let tx = b[0] - a[0], ty = b[1] - a[1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
-    const s = S[i], wd = (0.012 + 0.05 * Math.sin(Math.PI * Math.pow(s, 0.75))) * (1 - Math.pow(s, 3)) + 0.002, nx = -ty, ny = tx, th = 0.035 * (1 - 0.5 * s);
-    pos.set([0, P[i][1], P[i][0],  th, P[i][1] + ny * wd, P[i][0] + nx * wd,  -th, P[i][1] + ny * wd, P[i][0] + nx * wd], i * 9);
-    col.set([hot.r, hot.g, hot.b, 0,  color.r, color.g, color.b, 0,  color.r, color.g, color.b, 0], i * 12);
-    if (i < M - 1) { const q = i * 3, r = q + 3; idx.push(q, q + 1, r, q + 1, r + 1, r, q, r, q + 2, q + 2, r, r + 2); }
+  const S = E.length, pos = new Float32Array(S * 15), col = new Float32Array(S * 20);
+  for (let i = 0; i < S; i++) for (let v = 0; v < 5; v++) {
+    const c = v < 3 ? color : hot;
+    col.set([c.r, c.g, c.b, 0], (i * 5 + v) * 4);
   }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const attr = new THREE.BufferAttribute(col, 4);
-  geo.setAttribute('color', attr);
-  geo.setIndex(idx);
-  return { geo, attr, S, M };
+  const geo = new THREE.BufferGeometry(), posA = new THREE.BufferAttribute(pos, 3), colA = new THREE.BufferAttribute(col, 4);
+  geo.setAttribute('position', posA); geo.setAttribute('color', colA); geo.setIndex(idx);
+  return { geo, posA, colA, E, Nn, WP, U, S };
+}
+function updateSheath(sh, charge, front, gain) {
+  const P = sh.posA.array, A = sh.colA.array, off0 = SHEATH.off + SHEATH.offGain * charge, th = SHEATH.th + SHEATH.thGain * charge, ins = SHEATH.inset;
+  for (let i = 0; i < sh.S; i++) {
+    const e = sh.E[i], n = sh.Nn[i], o = off0 * sh.WP[i], y = e[1], z = e[0], v = i * 5;
+    const put = (j, x, d) => { P[(v + j) * 3] = x; P[(v + j) * 3 + 1] = y + n[1] * d; P[(v + j) * 3 + 2] = z + n[0] * d; };
+    put(0, 0, o); put(1, th, o * 0.5); put(2, -th, o * 0.5); put(3, th * 0.8, -ins); put(4, -th * 0.8, -ins);
+    const u = sh.U[i], al = clamp01((front - u) / 0.2) * gain * (0.35 + 0.65 * clamp01(u * 8));
+    A[(v) * 4 + 3] = al * 0.1; A[(v + 1) * 4 + 3] = al * 0.45; A[(v + 2) * 4 + 3] = al * 0.45; A[(v + 3) * 4 + 3] = al * 0.9; A[(v + 4) * 4 + 3] = al * 0.9;
+  }
+  sh.posA.needsUpdate = true; sh.colA.needsUpdate = true;
 }
 
 // ---- chassis ---------------------------------------------------------------------------------------------------------------
@@ -371,31 +404,67 @@ function nozzleParts(x, y, zb, rFront, rBack, ringR) {                   // a fl
     glo: [new THREE.TorusGeometry(ringR, ringR * 0.18, 8, 22).translate(x, y, zb - hz / 2 - 0.004), new THREE.CircleGeometry(rFront * 0.95, 16).rotateY(Math.PI).translate(x, y, zb - 0.02)],
   };
 }
+// beveled 6-sided prism from y0 to y1 (body-centre space). Vertices sit on the shape axes, the same orientation as the Monolith core, so every hex part lines up with the core's faces / corners.
+function hexPrism(rad, y0, y1, bv) {
+  const sh = new THREE.Shape(), r = rad - bv;
+  for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; if (k === 0) sh.moveTo(Math.cos(a) * r, Math.sin(a) * r); else sh.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+  sh.closePath();
+  const g = new THREE.ExtrudeGeometry(sh, { depth: Math.max(0.001, y1 - y0 - 2 * bv), bevelEnabled: true, bevelThickness: bv, bevelSize: bv, bevelSegments: 1, steps: 1 });
+  g.rotateX(-Math.PI / 2); g.translate(0, y0 + bv, 0);
+  return g;
+}
+// LAYERED SHELLS (Ghost style): `geo` is now only the dark inner CORE (its own material: dark steel + a soft emissive energy tint). The armour plates (`detail`, armour material) hover ~0.035 m
+// outside it with gaps between them, and `glow` (core material) puts bright energy trim in those gaps, so every chassis reads as separated plates over a glowing heart. All merged: 1 armour mesh + 1 glow mesh.
 function getBody(type) {
   if (bodyCache.has(type)) return bodyCache.get(type);
-  const total = m(PUPPET.height), R = m(LOADOUTS.bodies[type].radius);
+  const total = m(PUPPET.height), R = m(LOADOUTS.bodies[type].radius), TAU = Math.PI * 2;
   const ring = (r, tube, segs) => new THREE.TorusGeometry(r, tube, 8, segs).rotateX(Math.PI / 2);
   let out;
-  if (type === 'monolith') {                                              // beveled 6-sided hexagonal prism (the energy slits are separate meshes) - unchanged
-    const rr = R - 0.05, sh = new THREE.Shape();
-    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; if (k === 0) sh.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); else sh.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
-    sh.closePath();
-    const bt = 0.05, geo = new THREE.ExtrudeGeometry(sh, { depth: total - 2 * bt, bevelEnabled: true, bevelThickness: bt, bevelSize: 0.05, bevelSegments: 1, steps: 1 });
-    geo.rotateX(-Math.PI / 2); geo.translate(0, bt - total / 2, 0);
-    out = { geo, chest: ring(R + 0.02, 0.03, 6), visor: ring(R + 0.02, 0.02, 6), chestF: 0.34, visorF: 0.84, slits: true, detail: null, glow: null, nozzles: [] };
-  } else if (type === 'interceptor') {
-    // Aero Spindle: the 8-facet spindle is pinched into a forward-tapered fuselage (the nose narrows to a prow edge, the tail stays full), then dressed with
-    // two swept-back razor stabilizer fins angled down, a pointed chevron nose visor and twin rear micro-thruster nozzles.
-    const prof = [[0, 0], [0.3, 0.06], [0.72, 0.3], [1, 0.52], [0.7, 0.8], [0.3, 0.94], [0, 1]];
-    const geo = new THREE.LatheGeometry(prof.map(([rf, yf]) => new THREE.Vector2(R * rf, yf * total)), 8);
-    const P = geo.attributes.position;
-    for (let i = 0; i < P.count; i++) {
-      let x = P.getX(i), z = P.getZ(i); const s = Math.max(0, z / R);
-      x *= 1 - 0.62 * s * s; z *= z > 0 ? 1.12 : 0.92;                    // pinch the front, lengthen the nose a touch, tuck the tail
-      P.setXYZ(i, x, P.getY(i), z);
+  if (type === 'monolith') {
+    // Hex Monolith: 1.8 m hex core; six heavy plates (one per face, 0.035 m off it) with a raised centre rib + glowing inlay; glowing rods in the six corner channels; angled shoulder pauldrons;
+    // a stepped crown cap; a reinforced plinth with a glowing underside. Faces sit at shape angles 30 + 60 k degrees, corners at 60 k degrees.
+    const c0 = R - 0.11, A0 = c0 * 0.866, pl = 0.07, pc = A0 + 0.035 + pl / 2;
+    const geo = hexPrism(c0, -total / 2, total / 2, 0.04);
+    const det = [], glo = [];
+    for (let k = 0; k < 6; k++) {
+      const th = Math.PI / 6 + k * Math.PI / 3, ox = Math.cos(th), oz = -Math.sin(th), ry = Math.atan2(ox, oz);
+      const at = (g, rad) => g.rotateY(ry).translate(ox * rad, 0, oz * rad);
+      det.push(at(new THREE.BoxGeometry(0.3, 0.94, pl).translate(0, -0.17, 0), pc));                                  // main plate
+      det.push(at(new THREE.BoxGeometry(0.14, 0.6, 0.03).translate(0, -0.17, 0), pc + pl / 2 + 0.015));              // raised centre rib
+      det.push(at(new THREE.BoxGeometry(0.34, 0.26, 0.075).rotateX(-0.42).translate(0, 0.48, 0), pc + 0.012));       // shoulder pauldron: top leans in
+      glo.push(at(new THREE.BoxGeometry(0.03, 0.5, 0.012).translate(0, -0.17, 0), pc + pl / 2 + 0.03));              // glowing inlay down the rib
+      const a = k * Math.PI / 3, cx = Math.cos(a), cz = -Math.sin(a), cr = Math.atan2(cx, cz);
+      glo.push(new THREE.BoxGeometry(0.04, 0.94, 0.04).translate(0, -0.17, 0).rotateY(cr).translate(cx * 0.37, 0, cz * 0.37));   // corner channel, main plates
+      glo.push(new THREE.BoxGeometry(0.035, 0.25, 0.035).translate(0, 0.48, 0).rotateY(cr).translate(cx * 0.35, 0, cz * 0.35));  // corner channel, pauldrons
     }
-    geo.computeVertexNormals(); geo.translate(0, -total / 2, 0);
+    const hexRing = (rad, y, tube) => new THREE.TorusGeometry(rad, tube, 5, 6).rotateX(Math.PI / 2).translate(0, y, 0);
+    glo.push(hexRing(0.375, 0.327, 0.012), hexRing(0.36, 0.625, 0.012), hexRing(0.38, -0.68, 0.012));                // seams: plates | pauldrons | crown | plinth
+    det.push(hexPrism(0.40, 0.65, 0.73, 0.02), hexPrism(0.35, 0.73, 0.82, 0.02), hexPrism(0.32, 0.82, 0.9, 0.015));  // stepped crown cap
+    glo.push(new THREE.CircleGeometry(0.2, 6).rotateX(-Math.PI / 2).translate(0, 0.903, 0));                          // glowing crown emitter
+    det.push(hexPrism(R - 0.02, -0.9, -0.72, 0.025), hexPrism(R + 0.03, -0.9, -0.84, 0.02));                          // reinforced lower thruster plinth + heavy lip
+    glo.push(new THREE.CircleGeometry(0.3, 6).rotateX(Math.PI / 2).translate(0, -0.902, 0));                          // plinth thruster glow (underside)
+    out = { geo, chest: ring(R + 0.05, 0.03, 6), visor: ring(R - 0.02, 0.022, 6), chestF: 0.34, visorF: 0.84, slits: false, detail: mergeGeos(det), glow: mergeGeos(glo), nozzles: [] };
+  } else if (type === 'interceptor') {
+    // Aero Spindle: the 8-facet spindle is pinched into a forward-tapered fuselage (the nose narrows to a prow edge, the tail stays full). A smaller dark CORE sits inside; four tiers of eight split
+    // delta shell plates (a hair outside the original hull, a seam between tiers and a 0.12 rad slot between facets) float over it with a glowing energy shell showing through every gap.
+    const prof = [[0, 0], [0.3, 0.06], [0.72, 0.3], [1, 0.52], [0.7, 0.8], [0.3, 0.94], [0, 1]];
+    const profAt = (yf) => { for (let i = 1; i < prof.length; i++) { const a = prof[i - 1], b = prof[i]; if (yf <= b[1]) return a[0] + (b[0] - a[0]) * (yf - a[1]) / (b[1] - a[1]); } return 0; };
+    const pinch = (g) => {                                                // same deformation for core, shell and plates: pinch the front, lengthen the nose a touch, tuck the tail
+      const P = g.attributes.position;
+      for (let i = 0; i < P.count; i++) { let x = P.getX(i), z = P.getZ(i); const s = Math.max(0, z / R); x *= 1 - 0.62 * s * s; z *= z > 0 ? 1.12 : 0.92; P.setXYZ(i, x, P.getY(i), z); }
+      g.computeVertexNormals(); g.translate(0, -total / 2, 0);
+      return g;
+    };
+    const pts = (rMul, rOff) => prof.map(([rf, yf]) => new THREE.Vector2(R * rf * rMul + (rf > 0 ? rOff : 0), yf * total));
+    const geo = pinch(new THREE.LatheGeometry(pts(0.9, 0), 8));          // dark inner core
     const det = [], glo = [], noz = [];
+    glo.push(pinch(new THREE.LatheGeometry(pts(0.955, 0), 8)));            // energy shell between core and plates: only visible through the seams
+    const gp = 0.12;
+    for (const [y0, y1] of [[0.05, 0.29], [0.32, 0.5], [0.54, 0.77], [0.8, 0.95]]) {
+      const ys = [y0, ...prof.map((p) => p[1]).filter((y) => y > y0 && y < y1), y1];
+      const line = ys.map((y) => new THREE.Vector2(R * profAt(y) + 0.004, y * total));
+      for (let k = 0; k < 8; k++) det.push(pinch(new THREE.LatheGeometry(line, 1, k * Math.PI / 4 + gp / 2, Math.PI / 4 - gp)));
+    }
     for (const s of [-1, 1]) {                                            // razor stabilizer fins: shape x = span, shape y = sweep BACK; swept, thin, drooping ~17 degrees
       const g = new THREE.ExtrudeGeometry(poly([[0, -0.18], [0.28, 0.06], [0.56, 0.78], [0.24, 0.44], [0, 0.3]].map(([x, y]) => [x * s, y])), { depth: 0.022, bevelEnabled: false });
       g.translate(0, 0, -0.011); g.rotateX(-Math.PI / 2); g.rotateZ(-s * 0.3); g.translate(s * R * 0.78, 0.02, 0);
@@ -407,31 +476,43 @@ function getBody(type) {
       det.push(...n.det); glo.push(...n.glo);
       noz.push({ x: s * 0.13, y: -0.07, z: zb - 0.085, r: 0.075, len: 0.95 });
     }
-    const zt = R * 0.76 * 1.12 - 0.012;                                   // pointed nose visor: a forward-pointing glowing chevron (centred on y = 0, positioned at visorF)
-    const visor = mergeGeos([barGeo([0, 0, zt], [0.17, 0, zt - 0.13], 0.03, 0.04), barGeo([0, 0, zt], [-0.17, 0, zt - 0.13], 0.03, 0.04), new THREE.BoxGeometry(0.03, 0.1, 0.03).translate(0, 0, zt)]);
+    const zt = (R * profAt(0.74) + 0.004) * 1.12 + 0.012;                 // pointed nose visor: a forward-pointing glowing chevron riding the glowing nose seam (centred on y = 0, positioned at visorF)
+    const visor = mergeGeos([barGeo([0, 0, zt], [0.15, 0, zt - 0.11], 0.03, 0.04), barGeo([0, 0, zt], [-0.15, 0, zt - 0.11], 0.03, 0.04), new THREE.BoxGeometry(0.03, 0.1, 0.03).translate(0, 0, zt)]);
     const chest = mergeGeos([new THREE.BoxGeometry(0.07, 0.34, 0.16).translate(R * 0.84, 0, 0), new THREE.BoxGeometry(0.07, 0.34, 0.16).translate(-R * 0.84, 0, 0)]);   // glowing flank intake ribs
     out = { geo, chest, visor, chestF: 0.4, visorF: 0.74, slits: false, detail: mergeGeos(det), glow: mergeGeos(glo), nozzles: noz };
   } else {
-    // Vanguard Pod: the rounded armoured capsule core + 12 segmented cowl plates (two staggered tiers) on the dome, a recessed glowing visor slit with bezels across the upper
-    // front, a flared lower thruster skirt with six hanging thruster pods and a glowing rim, and a glowing exhaust ring on the back.
-    const cyl = Math.max(total - 2 * R, 0), cy = cyl / 2, rc = R + 0.03, TAU = Math.PI * 2, seg = 6, gap = 0.14, y0 = -total / 2;
+    // Vanguard Pod: a dark inner capsule core under SEPARATED shell petals. Dome: a crown cap + two staggered tiers of six radial petals. Body: two tiers of six vertical panels with the glowing chest ring
+    // in the gap between them and the recessed visor slit (between two bezels) above. Skirt: six flared petals over six thruster pods. Every petal gap carries a glowing sliver; every tier gap a glowing ring.
+    const cyl = Math.max(total - 2 * R, 0), cy = cyl / 2, S6 = Math.PI / 3, g = 0.17, y0 = -total / 2, rIn = R - 0.025, rp = R + 0.012, vy = cy - 0.04, dc = cy - 0.02;     // dc: dome sphere centre, 2 cm low so the crown cap tops out at exactly 1.8 m
     const det = [], glo = [];
-    const tier = (t0, t1, rad, off) => { for (let i = 0; i < seg; i++) det.push(new THREE.SphereGeometry(rad, 5, 3, off + i * TAU / seg + gap / 2, TAU / seg - gap, t0, t1 - t0).translate(0, cy, 0)); };
-    tier(0.3, 0.74, rc, 0); tier(0.78, 1.22, rc + 0.012, Math.PI / seg);
-    det.push(new THREE.SphereGeometry(rc + 0.006, 12, 2, 0, TAU, 0, 0.3).translate(0, cy, 0));                                   // crown cap
-    for (const [th, tube] of [[0.76, 0.018], [1.22, 0.026]]) {                                                                   // tier seam + lower cowl rim
-      const rr = rc + 0.016; det.push(new THREE.TorusGeometry(rr * Math.sin(th), tube, 6, 28).rotateX(Math.PI / 2).translate(0, cy + rr * Math.cos(th), 0));
+    const geo = new THREE.CapsuleGeometry(rIn, Math.max(total - 0.07 - 2 * rIn, 0.1), 6, 14);
+    const petal = (rad, t0, t1, ph) => new THREE.SphereGeometry(rad, 5, 3, ph + g / 2, S6 - g, t0, t1 - t0).translate(0, dc, 0);
+    const dsliv = (rad, t0, t1, ph) => new THREE.SphereGeometry(rad, 2, 3, ph - g * 0.4, g * 0.8, t0, t1 - t0).translate(0, dc, 0);
+    for (let k = 0; k < 6; k++) {
+      const p1 = Math.PI / 2 + k * S6, p2 = p1 + S6 / 2;                  // gap centres of tier 1 and (staggered) tier 2
+      det.push(petal(rp, 0.3, 0.74, p1), petal(rp + 0.014, 0.78, 1.22, p2));
+      glo.push(dsliv(rp - 0.014, 0.3, 0.74, p1), dsliv(rp - 0.014, 0.78, 1.22, p2));
+      det.push(new THREE.CylinderGeometry(rp + 0.01, rp + 0.01, 0.43, 4, 1, true, k * S6 + g / 2, S6 - g).translate(0, 0.165, 0));     // upper body panel
+      det.push(new THREE.CylinderGeometry(rp, rp, 0.36, 4, 1, true, k * S6 + g / 2, S6 - g).translate(0, -0.32, 0));                  // lower body panel
+      glo.push(new THREE.CylinderGeometry(rp - 0.016, rp - 0.016, 0.43, 1, 1, true, k * S6 - g * 0.4, g * 0.8).translate(0, 0.165, 0));
+      glo.push(new THREE.CylinderGeometry(rp - 0.016, rp - 0.016, 0.36, 1, 1, true, k * S6 - g * 0.4, g * 0.8).translate(0, -0.32, 0));
+      det.push(new THREE.CylinderGeometry(R + 0.03, R + 0.11, 0.26, 4, 1, true, k * S6 + g / 2, S6 - g).translate(0, y0 + 0.17, 0));    // skirt petal
+      glo.push(new THREE.CylinderGeometry(R + 0.008, R + 0.084, 0.24, 1, 1, true, k * S6 - g * 0.4, g * 0.8).translate(0, y0 + 0.17, 0));
+      const a = k * Math.PI / 3 + Math.PI / 6;                            // six hanging thruster pods, one under each skirt gap
+      det.push(new THREE.CylinderGeometry(0.04, 0.055, 0.1, 8).translate(Math.cos(a) * (R + 0.07), y0 + 0.06, Math.sin(a) * (R + 0.07)));
     }
-    const vy = cy - 0.04;                                                                                                          // visor height (body-centre space)
-    det.push(arcTorus(R + 0.018, 0.014, 2.1).translate(0, vy + 0.05, 0), arcTorus(R + 0.018, 0.014, 2.1).translate(0, vy - 0.05, 0));   // bezels: the glow slit sits recessed between them
-    det.push(new THREE.CylinderGeometry(R + 0.012, R + 0.1, 0.26, 22, 1, true).translate(0, y0 + 0.17, 0));                       // thruster skirt
-    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3 + Math.PI / 6; det.push(new THREE.CylinderGeometry(0.04, 0.055, 0.1, 8).translate(Math.cos(a) * (R + 0.07), y0 + 0.06, Math.sin(a) * (R + 0.07))); }
-    glo.push(new THREE.TorusGeometry(R + 0.1, 0.014, 6, 28).rotateX(Math.PI / 2).translate(0, y0 + 0.044, 0));                    // skirt rim glow
-    const n = nozzleParts(0, 0.04, -R, 0.11, 0.165, 0.138);                                                                        // rear exhaust ring
+    det.push(new THREE.SphereGeometry(rp + 0.006, 12, 2, 0, TAU, 0, 0.3).translate(0, dc, 0));                                          // crown cap
+    const sring = (th, tube) => { const rr = rp - 0.006; return new THREE.TorusGeometry(rr * Math.sin(th), tube, 6, 28).rotateX(Math.PI / 2).translate(0, dc + rr * Math.cos(th), 0); };
+    glo.push(sring(0.3, 0.011), sring(0.76, 0.012), sring(1.24, 0.012));                                                                 // seam rings between crown / tiers / body
+    glo.push(new THREE.TorusGeometry(rIn + 0.012, 0.012, 6, 28).rotateX(Math.PI / 2).translate(0, -0.55, 0));                           // seam under the lower body panels
+    det.push(arcTorus(R + 0.018, 0.014, 2.1).translate(0, vy + 0.05, 0), arcTorus(R + 0.018, 0.014, 2.1).translate(0, vy - 0.05, 0));   // bezels: the visor slit sits recessed between them
+    glo.push(new THREE.TorusGeometry(R + 0.1, 0.014, 6, 28).rotateX(Math.PI / 2).translate(0, y0 + 0.044, 0));                         // skirt rim glow
+    glo.push(new THREE.CircleGeometry(R - 0.04, 16).rotateX(Math.PI / 2).translate(0, y0 + 0.03, 0));                                   // glowing underside
+    const n = nozzleParts(0, 0.04, -R - 0.04, 0.11, 0.165, 0.138);                                                                       // rear exhaust ring (sits in the back seam)
     det.push(...n.det); glo.push(...n.glo);
-    out = { geo: new THREE.CapsuleGeometry(R, cyl, 6, 14), chest: ring(R + 0.005, 0.032, 28), visor: arcTorus(R + 0.006, 0.02, 1.9),
+    out = { geo, chest: ring(R + 0.005, 0.032, 28), visor: arcTorus(R + 0.006, 0.02, 1.9),
             chestF: (R + 0.42 * cyl) / total, visorF: (total / 2 + vy) / total, slits: false, detail: mergeGeos(det), glow: mergeGeos(glo),
-            nozzles: [{ x: 0, y: 0.04, z: -R - 0.085, r: 0.11, len: 0.6 }] };
+            nozzles: [{ x: 0, y: 0.04, z: -R - 0.125, r: 0.11, len: 0.6 }] };
   }
   out.R = R;
   bodyCache.set(type, out);
@@ -506,7 +587,8 @@ function createPuppet(scene, cosmetics) {
   const sg = getShared(), wg = getWings();
   const cos0 = sanitizeCosmetics(cosmetics), bp0 = getBody(cos0.body), bg0 = getBlade(cos0.blade);
   const total = m(PUPPET.height);
-  const armor = new THREE.MeshStandardMaterial({ color: 0x555a66, roughness: 0.35, metalness: 0.25 });
+  const armor = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.38, metalness: 0.08 });   // low metalness: light colours / Pure White stay bright and true (no env map to reflect), Pitch Black keeps its crisp specular
+  const inner = new THREE.MeshStandardMaterial({ color: 0x0b0d12, emissive: 0xffffff, emissiveIntensity: INNER_EMISSIVE, roughness: 0.55, metalness: 0.2 });   // dark inner core with a soft energy tint, seen through the plate gaps
   const core = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: CORE_EMISSIVE, roughness: 0.3, metalness: 0.1 });
   const bladeMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xffffff, emissiveIntensity: BLADE_EMISSIVE, roughness: 0.3, metalness: 0.1 });
   const titanium = new THREE.MeshStandardMaterial({ color: TITANIUM, roughness: 0.4, metalness: 0.45 });   // dark-titanium blade hardware (spine, guards, hilts)
@@ -517,7 +599,7 @@ function createPuppet(scene, cosmetics) {
 
   const pod = new THREE.Group(), mount = new THREE.Group();
   pod.add(mount);
-  const body = new THREE.Mesh(bp0.geo, armor);
+  const body = new THREE.Mesh(bp0.geo, inner);
   body.position.y = total / 2;
   body.castShadow = true;
   mount.add(body);
@@ -546,7 +628,7 @@ function createPuppet(scene, cosmetics) {
   const bladeRig = new THREE.Group();
   const hw = new THREE.Mesh(bg0.hw, titanium), blade = new THREE.Mesh(bg0.blade, bladeMat), edge = new THREE.Mesh(bg0.edge, edgeMat);
   bladeRig.add(hw); bladeRig.add(blade); bladeRig.add(edge);
-  const flare = new THREE.Mesh(EMPTY_GEO, flareMat);                       // Edge Surge: a separate razor-thin ribbon on the cutting edge: the blade itself is never scaled
+  const flare = new THREE.Mesh(EMPTY_GEO, flareMat);                       // Edge Surge: a separate plasma sheath around the cutting edge: the blade itself is never scaled
   flare.visible = false; flare.frustumCulled = false; flare.renderOrder = 3;
   bladeRig.add(flare);
   const dualHW = new THREE.Mesh(sg.dualHW, titanium), dualRing = new THREE.Mesh(sg.dualRing, edgeMat);   // pommel + second hilt + collar, and the glowing emitter ring between the hilts
@@ -624,6 +706,8 @@ function createPuppet(scene, cosmetics) {
     const base = new THREE.Color(cos.color), glow = new THREE.Color(cos.glow);
     armor.color.copy(base).lerp(DARK_STEEL, ARMOR_DARKEN);
     armor.flatShading = cos.body === 'interceptor'; armor.needsUpdate = true;
+    inner.color.copy(glow).multiplyScalar(0.06); inner.emissive.copy(glow);
+    inner.flatShading = cos.body === 'interceptor'; inner.needsUpdate = true;
     core.color.copy(glow); core.emissive.copy(glow);
     bladeMat.color.copy(glow).multiplyScalar(0.3); bladeMat.emissive.copy(glow);
     edgeCol.copy(glow).lerp(WHITE, 0.8); edgeMat.color.copy(edgeCol);
@@ -635,7 +719,7 @@ function createPuppet(scene, cosmetics) {
     hw.geometry = bg.hw; blade.geometry = bg.blade; edge.geometry = bg.edge;
     tailBlade.geometry = bg.tail.blade; tailEdge.geometry = bg.tail.edge; tailHW.geometry = bg.tail.hw;
     if (flare.geometry !== EMPTY_GEO) flare.geometry.dispose();
-    flareData = makeFlare(bg.flare, glow.clone().lerp(WHITE, 0.15));
+    flareData = makeSheath(bg.sheath, glow.clone().lerp(WHITE, 0.15));
     flare.geometry = flareData.geo;
     trail.geometry.dispose();
     trail.geometry = makeTrail(glow.clone().lerp(WHITE, 0.12), ORBIT_R + BLADE_STYLES[cos.blade].len);
@@ -660,7 +744,7 @@ function createPuppet(scene, cosmetics) {
     if (flashT > 0) {
       flashT = Math.max(0, flashT - dt);
       const f = (flashT / FLASH_TIME) * flashPow;
-      armor.emissive.setScalar(f * 0.8); core.emissiveIntensity = CORE_EMISSIVE + f * 2.5;
+      armor.emissive.setScalar(f * 0.8); core.emissiveIntensity = CORE_EMISSIVE + f * 2.5; inner.emissiveIntensity = INNER_EMISSIVE + f * 1.2;
     }
     // hit pulse (flashHit): the hull emissive snaps to hitCol and decays over HIT_PULSE_TIME, on top of the longer white flash above
     if (hitT > 0) {
@@ -670,7 +754,7 @@ function createPuppet(scene, cosmetics) {
     } else if (hitOn) {
       hitOn = false;
       const f = flashT > 0 ? (flashT / FLASH_TIME) * flashPow : 0;
-      armor.emissive.setScalar(f * 0.8); core.emissiveIntensity = CORE_EMISSIVE + f * 2.5;
+      armor.emissive.setScalar(f * 0.8); core.emissiveIntensity = CORE_EMISSIVE + f * 2.5; inner.emissiveIntensity = INNER_EMISSIVE + f * 1.2;
     }
     // speed charge: blade glow 0.6 -> 2.4 over chargeFrom -> chargeTo (the full-lethal-slash speed). Speed is smoothed so the glow breathes, never pops.
     spdS += (spdT - spdS) * (1 - Math.exp(-10 * dt));
@@ -692,15 +776,9 @@ function createPuppet(scene, cosmetics) {
     nozMat.opacity = 0.3 + 0.55 * fast;
 
     // speed trail (cosmetic): one of three styles
-    if (trailType === 'aura' && charge > 0.02) {                                // Edge Surge: the plasma edge-flare ignites hilt -> tip, then reaches past the tip (the blade mesh never scales)
+    if (trailType === 'aura' && charge > 0.02) {                                // Edge Surge: a plasma sheath hugging this blade's own edge ignites hilt -> tip and thickens with charge (the blade mesh never scales)
       flare.visible = true;
-      const A = flareData.attr.array, S = flareData.S, Mn = flareData.M;
-      const front = charge * 1.12, gain = 0.4 + 0.6 * charge + 0.12 * charge * Math.sin(t * 18);
-      for (let i = 0; i < Mn; i++) {
-        const al = clamp01((front - S[i]) / 0.2) * gain;
-        A[i * 12 + 3] = al; A[i * 12 + 7] = al * 0.3; A[i * 12 + 11] = al * 0.3;
-      }
-      flareData.attr.needsUpdate = true;
+      updateSheath(flareData, charge, charge * 1.12, 0.4 + 0.6 * charge + 0.12 * charge * Math.sin(t * 18));
     } else flare.visible = false;
 
     const wingsOn = trailType === 'wings';                                      // Thor Helmet Wings: metal fins always; plasma feathers fan out above WINGS.fanFrom
