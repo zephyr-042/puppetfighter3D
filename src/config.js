@@ -41,7 +41,7 @@ export const LOADOUTS = {
 // Armour swatches: crisp architectural tones. Pure White and Pitch Black lead the list; everything else is a clean, saturated, non-muddy mid-tone.
 // (#f8fafc white, #0c0e12 black, #dc2626 crimson, #2563eb cobalt, #10b981 emerald, #f59e0b amber gold, #7c3aed violet, #475569 titanium slate)
 export const ARMOR_SWATCHES = [0xf8fafc, 0x0c0e12, 0xdc2626, 0x2563eb, 0x10b981, 0xf59e0b, 0x7c3aed, 0x475569];
-export const GLOW_SWATCHES  = [0x00e5ff, 0xff3d6e, 0xffaa00, 0x7cff6b, 0xb44dff, 0xff4df0, 0xffffff, 0x4d8dff];
+export const GLOW_SWATCHES  = [0x00e5ff, 0xff3d6e, 0xffaa00, 0x7cff6b, 0xb44dff, 0xff4df0, 0xffffff, 0x4d8dff, 0x0c0e12];
 export const DEFAULT_COSMETICS = Object.freeze({ body: 'pod', blade: 'katana', trail: 'aura', color: 0x2563eb, glow: 0x00e5ff });
 
 const has = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);

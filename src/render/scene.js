@@ -695,9 +695,10 @@ function createPuppet(scene, cosmetics) {
     inner.color.copy(glow).multiplyScalar(0.06); inner.emissive.copy(glow);
     inner.flatShading = false; inner.needsUpdate = true;
     core.color.copy(glow); core.emissive.copy(glow);
+    const isDark = glow.r + glow.g + glow.b < 0.25;
     bladeMat.color.copy(glow).multiplyScalar(0.3); bladeMat.emissive.copy(glow);
-    edgeCol.copy(glow).lerp(WHITE, 0.8); edgeMat.color.copy(edgeCol);
-    featherMat.color.copy(glow).lerp(WHITE, 0.3); nozMat.color.copy(glow).lerp(WHITE, 0.45);
+    edgeCol.copy(glow).lerp(WHITE, isDark ? 0.96 : 0.8); edgeMat.color.copy(edgeCol);
+    featherMat.color.copy(glow).lerp(WHITE, isDark ? 0.75 : 0.3); nozMat.color.copy(glow).lerp(WHITE, isDark ? 0.75 : 0.45);
     const bp = getBody(cos.body), bg = getBlade(cos.blade);
     body.geometry = bp.geo; chest.geometry = bp.chest; visor.geometry = bp.visor;
     detailMesh.geometry = bp.detail || EMPTY_GEO; glowMesh.geometry = bp.glow || EMPTY_GEO; detailMesh.visible = glowMesh.visible = !!bp.detail;
@@ -708,7 +709,7 @@ function createPuppet(scene, cosmetics) {
     flareData = makeSheath(bg.sheath, glow.clone().lerp(WHITE, 0.15));
     flare.geometry = flareData.geo;
     trail.geometry.dispose();
-    trail.geometry = makeTrail(glow.clone().lerp(WHITE, 0.12), ORBIT_R + BLADE_STYLES[cos.blade].len);
+    trail.geometry = makeTrail(glow.clone().lerp(WHITE, isDark ? 0.82 : 0.12), ORBIT_R + BLADE_STYLES[cos.blade].len);
     trailCol = trail.geometry.getAttribute('color');
     trailType = cos.trail;
     setHeight(curH);
