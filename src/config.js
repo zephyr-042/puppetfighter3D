@@ -205,7 +205,7 @@ export const MELEE = {
   maxKnock: 880,       // units / s of knockback at dmgSpeedMax: blasts opponents off the roof
   knockUp: 0.3,        // upward launch = knockUp * horizontal knockback, so a victim leaves the floor (no ground friction) and carries
   lungeSpeed: 560,     // units / s: magnetic lunge speed (never lowers a faster speed), x the blade's lungeMult
-  lungeDuration: 0.14, // s the lunge lasts (shortened so you stop standOff short of a locked target)
+  lungeDuration: 0.22, // s the lunge lasts (shortened so you stop standOff short of a locked target)
   standOff: 36,        // old units (0.9 m): a magnetic lunge stops this far from the target it locked, so you never overshoot through them
   hitStun: 0.25,       // s a victim cannot steer after any hit (knockback plays out under normal gravity)
   tumbleKnock: 640,    // units / s: a hit with at least this knockback sends the victim's pod tumbling (ragdoll) instead of just a stagger

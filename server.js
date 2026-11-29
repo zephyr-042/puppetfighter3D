@@ -125,11 +125,7 @@ const hSpeedUnits = (p) => Math.hypot(p.vx, p.vz) / SCALE;       // the player's
 function resolveSlash(p, data, others, type = 'slash') {
   const bl = p.bladeStats;
   // aim: horizontal unit vector. Falls back to the facing the client last reported if the vector is missing / degenerate.
-  const dr = data && typeof data.dir === 'object' && data.dir ? data.dir : {};
-  let dx = num(dr.x, 0, 10), dz = num(dr.z, 0, 10);
-  let dl = Math.hypot(dx, dz);
-  if (dl < 1e-3) { dx = Math.sin(p.yaw); dz = Math.cos(p.yaw); dl = 1; }
-  dx /= dl; dz /= dl;
+  let dx = Math.sin(p.yaw), dz = Math.cos(p.yaw);
 
   // incoming speed: claimed by the client, but never more than what the server has seen it do (+ slack), and never above the soft flow ceiling
   const claimed = num(data && data.speed, 0, 5000);
@@ -228,7 +224,7 @@ const BOT_ID = 'bot_1';
 const BOT_COSMETICS = { body: 'monolith', blade: 'cleaver', trail: 'wings', color: 0x475569, glow: 0xffaa00 };
 const DECK_Y = 5.0, DECK_HX = 12.5, DECK_HZ = 6.8;                // Central Duel Deck: feet height + half extents (metres)
 const BOT_SPEED = 6.2, BOT_STOP = 3.0, BOT_ATTACK_RANGE = 3.6;     // m / s toward the player, stop distance, slash range
-const BOT_SLASH_MS = 2500, BOT_PRETELEGRAPH_MS = 240, BOT_GUARD_MS = 600, BOT_RESPAWN_MS = 2500;   // pre-telegraph pause (240) + windup (WINDUP_MS) = the 360 ms the hit lands after the bot decides to swing
+const BOT_SLASH_MS = 2500, BOT_PRETELEGRAPH_MS = 0, BOT_GUARD_MS = 600, BOT_RESPAWN_MS = 2500;   // pre-telegraph pause (240) + windup (WINDUP_MS) = the 360 ms the hit lands after the bot decides to swing
 const BOT_VOID_Y = -10, BOT_FLOOR_Y = -60, BOT_GRAVITY = 27.5;     // below BOT_VOID_Y = ring-out; the body is frozen at BOT_FLOOR_Y while it waits for its respawn
 let botManual = null;                                             // null = automatic, true = toggled on, false = toggled off
 
@@ -324,8 +320,8 @@ function botTick(now, dt) {
     if (!b.parrying && !b.pendingSlashAt && now >= b.nextGuardAt && dist < 6) { b.parrying = true; b.perfectParry = true; b.parryStart = now; b.nextGuardAt = now + 3500 + Math.random() * 3500; }
     // decide to swing: a brief pre-telegraph pause (BOT_PRETELEGRAPH_MS), then the windup glint (slashFx, WINDUP_MS), then the hit lands exactly at pendingSlashAt
     if (!b.pendingSlashAt && !b.parrying && now >= b.nextSlashAt && dist <= BOT_ATTACK_RANGE) {
-      b.pendingSlashAt = now + BOT_PRETELEGRAPH_MS + WINDUP_MS; b.windupSent = false; b.lastSlash = now; b.nextSlashAt = now + BOT_SLASH_MS + (Math.random() * 2 - 1) * 300;
-    }
+      b.pendingSlashAt = now + WINDUP_MS; b.windupSent = false; b.lastSlash = now; b.nextSlashAt = now + BOT_SLASH_MS + (Math.random() * 2 - 1) * 300;
+    }    
   } else if (controllable) { b.vx *= 0.8; b.vz *= 0.8; }
   else if (grounded) { b.vx *= 0.86; b.vz *= 0.86; }                                                     // knocked / stunned on the deck: slide to a stop
 
