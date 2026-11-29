@@ -222,10 +222,10 @@ function createAudio(toast) {                                   // toast(msg): o
                 fm(1950 * j, 2.756, 0.3, 0.18, 0.04 * v, 0.03, true); },
     // ---- hits: dry iron on plate
     impact(v) { armorHit(v); },
-    lethal(v) { const j = jitter(0.05);                                                                                  // heavy full-speed hit: deeper sub-impact 95 -> 28 Hz, still dry
-                crack(0.26 * v); tone('sine', 95 * j, 28, 0.22, 0.6 * v, 0, true); thump(160 * j, 44, 0.1, 0.32 * v);
-                noise('lowpass', 2200, 140, 0.8, 0.16, 0.28 * v, 0, true, true);
-                fm(1650 * jitter(0.08), 2.756, 1.8, 0.12, 0.1 * v, 0.004, true); fm(2480 * jitter(0.08), 1.52, 1.4, 0.1, 0.06 * v, 0.008); },
+    lethal(v) { const j = jitter(0.05);
+      crack(0.26 * v); tone('sine', 95 * j, 28, 0.5, 0.60 * v, 0, true); thump(160 * j, 44, 0.14, 0.32 * v);
+      noise('lowpass', 2200, 90, 0.8, 0.4, 0.30 * v, 0, true, true);
+      fm(1650 * jitter(0.08), 2.756, 2.2, 0.42, 0.12 * v, 0.004, true); fm(2480 * jitter(0.08), 1.52, 1.6, 0.34, 0.09 * v, 0.008, true); fm(3700, 2.756, 1.2, 0.24, 0.05 * v, 0.012); },
     // Phase-Dodge: armour shifting out of the cut (a dull pressure thump + plate scrape, no air snap)
     phase(v = 1) { noise('bandpass', 900, 380, 1.2, 0.09, 0.24 * v, 0, false, true); click(3000, 0.1 * v); thump(110, 55, 0.08, 0.14 * v, 0.01); },
     // Air-dive touchdown: deep sub-bass punch + concrete crackle
@@ -233,9 +233,9 @@ function createAudio(toast) {                                   // toast(msg): o
                 for (let i = 0; i < 6; i++) noise('bandpass', 2500 + Math.random() * 3200, 700, 3, 0.03, 0.14 * v, 0.04 + Math.random() * 0.2); },
     // ---- guard (dry and short)
     parry(v)  { click(1800, 0.2 * v); thump(120, 60, 0.08, 0.14 * v); noise('bandpass', 1200, 600, 2, 0.05, 0.14 * v, 0.01, false, true); },                          // guard raised: dry plate latch
-    clang(v)  { const j = jitter(0.04);                                                                                  // perfect parry: heavy iron-on-plate clang + sub-chest thud, ~110 ms
-                crack(0.3 * v); tone('sine', 135, 32, 0.1, 0.5 * v, 0, true); thump(170, 50, 0.08, 0.24 * v);
-                fm(1720 * j, 2.756, 1.8, 0.11, 0.12 * v, 0.003, true); fm(2650 * j, 1.52, 1.4, 0.09, 0.08 * v, 0.006, true); fm(980 * j, 2.756, 1.5, 0.1, 0.07 * v, 0.003, true); },
+    clang(v)  { const j = jitter(0.04);
+      crack(0.28 * v); tone('sine', 95, 28, 0.45, 0.45 * v, 0, true); thump(170, 50, 0.1, 0.24 * v);
+      fm(1720 * j, 2.756, 2.0, 0.42, 0.13 * v, 0.003, true); fm(2650 * j, 1.52, 1.5, 0.36, 0.09 * v, 0.006, true); fm(3910 * j, 2.756, 1.1, 0.32, 0.06 * v, 0.009); fm(980 * j, 2.756, 1.6, 0.28, 0.07 * v, 0.003, true); },
     block(v)  { crack(0.14 * v); tone('sine', 135, 32, 0.08, 0.34 * v, 0, true); thump(150, 48, 0.07, 0.18 * v); fm(900 * jitter(0.06), 2.756, 1.2, 0.07, 0.08 * v, 0.004, true); },   // duller block
     hurt(v)   { tone('sine', 125, 34, 0.1, 0.36 * v, 0, true); noise('lowpass', 1400, 200, 0.7, 0.09, 0.2 * v, 0, true, true); crack(0.1 * v); },                    // you got hit
     ko(v)     { tone('sine', 105, 28, 0.28, 0.5 * v, 0, true); noise('lowpass', 3000, 160, 0.8, 0.2, 0.26 * v, 0, true, true); crack(0.2 * v); fm(1500, 2.756, 1.6, 0.14, 0.07 * v, 0.02, true); }
@@ -248,7 +248,7 @@ function createAudio(toast) {                                   // toast(msg): o
     if (!ac || !windG) return;
     const now = ac.currentTime, on = live();
     const w = on ? Math.pow(Math.max(0, Math.min(1, (speed - 450) / 400)), 1.3) : 0;
-    windG.gain.setTargetAtTime(w * 0.16, now, 0.08); windF.frequency.setTargetAtTime(350 + 1700 * w, now, 0.1);
+    windG.gain.setTargetAtTime(w * 0.045, now, 0.08); windF.frequency.setTargetAtTime(220 + 750 * w, now, 0.1);
     const h = on && sliding ? Math.max(0.15, Math.min(1, speed / 700)) : 0;
     hissG.gain.setTargetAtTime(h * 0.12, now, 0.05); hissF.frequency.setTargetAtTime(2200 + 1800 * h, now, 0.08);
     if (!(on && grounded && !sliding && speed > 90)) { stepTimer = Math.min(stepTimer, 0.08); return; }   // (the first stride lands quickly after you start running)
