@@ -14,8 +14,9 @@
 //   color = armour tint, glow = energy colour (blade, core rings, trails)
 // TENGEN-VS-GYUTARO PASS (visual only; timing, hitboxes and physics are untouched):
 //   LOOK    dark twilight rooftop: deep indigo -> slate sky, cold moonlight, twilight mist, dark stone floor / slate architecture, ember-warm painted accents. Glowing blades, ember sparks and arcs pop against it.
-//   ARC     the slash crescent is a razor-thin TWO-TONE ribbon (incandescent white-hot cutting edge over a saturated glow / ember body that cools to crimson), additive on the dark scene.
-//   TIP     while the cleave is live (SLASH.p0 .. SLASH.p1) tiny ember sparks are shed straight off the sweeping blade tip (pooled, through the same 1-draw-call spark mesh).
+//   ARC     the slash crescent is a razor-bright FIVE-TONE ribbon, 1.35 m wide at its fullest (incandescent white-hot cutting edge over a saturated glow body that cools through amber to a crimson wake),
+//           additive on the dark scene.
+//   TIP     while the cleave is live (SLASH.p0 .. SLASH.p1) a dense stream of ember sparks (one every TIP_SPARK_DT = 5 ms) is shed straight off the sweeping blade tip (pooled, through the same 1-draw-call spark mesh).
 //   WEIGHT  the forward sweep is a WHIP-AND-STOP (double smoothstep: slow load, violent acceleration through the middle of the arc, hard stop), then the blade HOLDS at -ARC_HALF for
 //           SLASH.hold with a small shudder before gliding home, so it reads as heavy forged steel. The total swing time is unchanged (the hold eats into the recovery).
 //   RECOIL  puppet.flashHit(color, kx, kz) also snaps the pod back along the knockback (or backwards) for 120 ms (up to 0.3 rad about the feet).
@@ -30,12 +31,13 @@
 //            DirectionalLight (castShadow = false) opposite the moonlight so pods and edges pop from the background.
 // Draw-call budget per puppet: pod 3-5 meshes + blade rig 3 (+1 flare, +5 dual) + wings 2 static + 6 feathers (only visible above 400 u/s). Chassis / blade geometry is merged per type and cached.
 // createPreviewRenderer(canvas, cosmetics) renders a live turntable puppet (the lobby preview) on its own canvas: it uses the SAME createPuppet, so it shows exactly these pods, blades and trails.
-// CLASH FX (createScene): spawnSparks(pos, dir, color, count, mode) = ONE pooled InstancedMesh of 64 glowing streaks (1 draw call, no shadows; fade by colour, shrink by scale; modes cone / sphere / ground / ember),
-// spawnClashWave(pos, color, scale) = a pool of 6 billboard shock-ring + core-flash groups (0.22 s), spawnDust(pos, count). puppet.flashHit(color) pulses the hull for 0.09 s. All of it is pooled: nothing allocates per hit.
+// CLASH FX (createScene): spawnSparks(pos, dir, color, count, mode) = ONE pooled InstancedMesh of 128 glowing streaks (1 draw call, no shadows; fade by colour, shrink by scale; modes cone / sphere / ground / ember),
+// spawnClashWave(pos, color, scale) = a pool of 8 billboard groups (TWO offset concentric additive shock rings + an intense core flash, 0.28 s), spawnDust(pos, count). puppet.flashHit(color) pulses the hull for 0.09 s.
+// All of it is pooled: nothing allocates per hit.
 // Meshes are built from the same map data and helpers (game/maps.js) as the physics colliders, so they always match.
 // Accent bands are collected into a handful of InstancedMesh batches (one draw call per colour / shape, no shadows) to keep District at 60+ FPS.
 // The distant CITY SKYLINE is ONE InstancedMesh of ~48 dark towers in a 135-360 m ring (no shadows) that fades into the twilight mist.
-// The dive-slam shockwave stays NORMAL blended; the speed trails, guard barrier and the slash arc are additive (they glow on the dark roof).
+// The dive-slam shockwave stays NORMAL blended; the speed trails, guard barrier, slash arc and clash waves are additive (they glow on the dark roof).
 // Loads after: config.js, game/maps.js
 
 import * as THREE from 'three';
@@ -194,7 +196,7 @@ export function buildRampGeometry(r) {
 const ARMOR_DARKEN = 0.06, INNER_EMISSIVE = 1.15, CORE_EMISSIVE = 1.35, BLADE_EMISSIVE = 2.2, FLASH_TIME = 0.18, HIT_PULSE_TIME = 0.09;
 const RECOIL_TIME = 0.12, RECOIL_ANG = 0.3;                              // flashHit knockback recoil: 120 ms, up to 0.3 rad tilt about the feet
 const DARK_STEEL = new THREE.Color(0x10141b), WHITE = new THREE.Color(0xffffff), Y_AXIS = new THREE.Vector3(0, 1, 0);
-const EMBER_HOT = new THREE.Color(0xffa040), CRIMSON = new THREE.Color(0xff2a1a);
+const EMBER_HOT = new THREE.Color(0xffa040), CRIMSON = new THREE.Color(0xff2a1a), AMBER = new THREE.Color(0xff8a1e);
 
 // Floating energy blade (metres, mount / feet space). The hilt hovers at `pivot` = off the RIGHT side (x -0.55), shoulder height (y 1.05), slightly forward (z 0.2).
 // Idle: tilted up and a little outward, with a slow bob. Slash: the hilt orbits the pod's vertical axis (radius = hypot(pivot.x, pivot.z)) through a 140 degree
@@ -210,7 +212,8 @@ const ORBIT_R = Math.hypot(BLADE.pivot[0], BLADE.pivot[2]);
 const ARC_HALF = THREE.MathUtils.degToRad(70);                           // 2 x 70 = the 140 degree slash arc
 // slash timeline over attackP in 0..1 (attackP = 1 - attackT / MELEE.attackTime): 0 -> p0 = the PULLBACK windup (the telegraph), p0 -> p1 = the whip-and-stop cleave sweep,
 // p1 -> p1 + hold = the heavy follow-through HOLD at -ARC_HALF, then the glide home (done at p = 1). The trail keeps its own fade-out past the end of the sweep.
-export const SLASH = { p0: 0.52, p1: 0.85, hold: 0.07, trailSegs: 28, trailMax: 0.8, trailMin: 0.04, trailTail: 0.6, trailFade: 0.25 };
+// trailMax = the widest the slash ribbon gets (m, mid-arc); trailTail = how much of the arc stays lit behind the blade (longer = a fatter wake).
+export const SLASH = { p0: 0.52, p1: 0.85, hold: 0.07, trailSegs: 28, trailMax: 1.35, trailMin: 0.06, trailTail: 0.75, trailFade: 0.28 };
 
 // guard stance (Slice M2): the blade hovers across the FRONT of the pod, pointing along pod-local +X; the energy barrier is a curved shield panel in front
 const GUARD = { x: -0.7, y: 1.05, z: 0.62, yaw: Math.PI / 2, arc: Math.PI * 0.85, r: 0.95, h: 1.55, blue: new THREE.Color(0x4d8dff), cyan: new THREE.Color(0x00f5d4), ease: 18, colEase: 28 };
@@ -223,7 +226,8 @@ const FLARE_EXT = 0.3;                                                      // m
 const SHEATH = { off: 0.01, offGain: 0.075, th: 0.032, thGain: 0.028, inset: 0.014, step: 0.06 };   // Edge Surge sheath (metres): outward thickness / lateral half-thickness at charge 0 and the extra at full charge
 const TAIL_Z = -0.62;                                                       // Dual Overdrive: the second blade's origin (behind the grip, past pommel + emitter ring + second hilt)
 const TITANIUM = 0x343a46;
-const TIP_SPARK_DT = 0.014;                                                 // s between ember sparks shed off the sweeping blade tip
+const TIP_SPARK_DT = 0.005;                                                 // s between ember sparks shed off the sweeping blade tip (~3x denser than before: a fiery ribbon of embers per slash)
+const TIP_SPARK_MAX = 4;                                                    // most embers one frame may emit (a 16 ms frame needs ~3)
 
 const _yawQ = new THREE.Quaternion(), _tiltQ = new THREE.Quaternion(), _recQ = new THREE.Quaternion(), _axis = new THREE.Vector3(), _up = new THREE.Vector3();
 const _f = new THREE.Vector3(), _w = new THREE.Vector3(), _n = new THREE.Vector3(), _m4 = new THREE.Matrix4();
@@ -585,21 +589,22 @@ function getWings() {
   return (wingGeo = { feather, base: mergeGeos(arm), trim: mergeGeos(trim) });
 }
 
-// Slash arc: ONE flat TWO-TONE ribbon in the horizontal plane, tapering to points at both ends. Four vertices across each section (outer -> inner):
-//   0 the incandescent white-hot cutting edge | 1 the same, a hair inside | 2 the saturated glow body | 3 the cooled ember / crimson tail that dissolves into nothing.
-// The vertex colours hold the tones; the per-vertex ALPHA is rewritten by update() while a swing runs, so the arc is "drawn" behind the blade and fades out.
-// `out` = outer radius (hilt orbit + blade length). Additive blending (set on the material) makes the white edge burn through on the dark roof.
-function makeTrail(hotCol, bodyCol, tailCol, out) {
-  const n = SLASH.trailSegs, V = 4, pos = new Float32Array((n + 1) * V * 3), col = new Float32Array((n + 1) * V * 4), idx = [];
-  const tones = [hotCol, hotCol, bodyCol, tailCol], off = [0, 0.1, 0.38, 1];
+// Slash arc: ONE flat FIVE-TONE ribbon in the horizontal plane, tapering to points at both ends. Five vertices across each section (outer -> inner):
+//   0 the incandescent white-hot cutting edge | 1 the same, a hair inside | 2 the saturated glow body | 3 a molten amber band | 4 the crimson wake that dissolves into nothing.
+// The vertex colours hold the tones (pushed past 1.0 for the hot edge so the additive blend burns white); the per-vertex ALPHA is rewritten by update() while a swing runs, so the arc is
+// "drawn" behind the blade and fades out. `out` = outer radius (hilt orbit + blade length). Additive blending (set on the material) makes the white edge burn through on the dark roof.
+const TRAIL_V = 5;
+function makeTrail(hotCol, bodyCol, amberCol, tailCol, out) {
+  const n = SLASH.trailSegs, V = TRAIL_V, pos = new Float32Array((n + 1) * V * 3), col = new Float32Array((n + 1) * V * 4), idx = [];
+  const tones = [hotCol, hotCol, bodyCol, amberCol, tailCol], off = [0, 0.07, 0.28, 0.58, 1], gain = [1.5, 1.3, 1, 1, 1];
   for (let i = 0; i <= n; i++) {
     const u = i / n, th = ARC_HALF - 2 * ARC_HALF * u;                    // u = 0 right end of the arc, u = 1 left end (the blade sweeps right -> left)
     const w = SLASH.trailMin + (SLASH.trailMax - SLASH.trailMin) * Math.pow(Math.sin(Math.PI * u), 0.8);
     const sx = -Math.sin(th), sz = Math.cos(th);
     for (let k = 0; k < V; k++) {
-      const r = out - w * off[k], c = tones[k];
+      const r = out - w * off[k], c = tones[k], g = gain[k];
       pos.set([sx * r, 0, sz * r], (i * V + k) * 3);
-      col.set([c.r, c.g, c.b, 0], (i * V + k) * 4);
+      col.set([c.r * g, c.g * g, c.b * g, 0], (i * V + k) * 4);
     }
     if (i < n) for (let k = 0; k < V - 1; k++) { const a = i * V + k, b = a + V; idx.push(a, a + 1, b, a + 1, b + 1, b); }
   }
@@ -710,7 +715,7 @@ function createPuppet(scene, cosmetics, fxApi) {
   guardMesh.visible = false; guardMesh.frustumCulled = false; guardMesh.renderOrder = 3;
   mount.add(guardMesh);
 
-  const trail = new THREE.Mesh(makeTrail(WHITE, WHITE, WHITE, ORBIT_R + BLADE_STYLES.katana.len), trailMat);
+  const trail = new THREE.Mesh(makeTrail(WHITE, WHITE, WHITE, WHITE, ORBIT_R + BLADE_STYLES.katana.len), trailMat);
   let trailCol = trail.geometry.getAttribute('color');
   trail.visible = false; trail.frustumCulled = false; trail.renderOrder = 2;
   mount.add(trail);
@@ -786,10 +791,11 @@ function createPuppet(scene, cosmetics, fxApi) {
     flare.geometry = flareData.geo;
     glintMesh.position.set(0, BLADE_STYLES[cos.blade].half * 0.6, BLADE_STYLES[cos.blade].len * 0.45);   // telegraph glint rides on the blade, just above the guard
     trail.geometry.dispose();
-    const arcHot = glow.clone().lerp(WHITE, isDark ? 1 : 0.88);              // incandescent cutting edge
+    const arcHot = glow.clone().lerp(WHITE, isDark ? 1 : 0.94);              // incandescent white-hot cutting edge
     const arcBody = glow.clone().lerp(WHITE, isDark ? 0.7 : 0.1);            // saturated glow body (a dark glow falls back to near white so the arc never vanishes)
-    const arcTail = arcBody.clone().lerp(CRIMSON, 0.5);                      // cools to crimson at the inner edge
-    trail.geometry = makeTrail(arcHot, arcBody, arcTail, ORBIT_R + BLADE_STYLES[cos.blade].len);
+    const arcAmber = arcBody.clone().lerp(AMBER, 0.62);                      // molten amber band
+    const arcTail = arcAmber.clone().lerp(CRIMSON, 0.7);                     // crimson wake at the inner edge
+    trail.geometry = makeTrail(arcHot, arcBody, arcAmber, arcTail, ORBIT_R + BLADE_STYLES[cos.blade].len);
     trailCol = trail.geometry.getAttribute('color');
     trailType = cos.trail;
     setHeight(curH);
@@ -924,17 +930,17 @@ function createPuppet(scene, cosmetics, fxApi) {
       glintMesh.visible = true; glintMat.opacity = Math.min(1, glintK * 1.1) * fk; glintMesh.scale.setScalar((0.16 + 0.42 * glintK) * fk); glintMesh.rotation.z = t * 5;
     } else glintMesh.visible = false;
 
-    // EMBER TIP SPARKS: while the cleave is live (p0 .. p1) shed tiny glowing embers straight off the sweeping blade tip, trailing behind its motion
+    // EMBER TIP SPARKS: while the cleave is live (p0 .. p1) shed a dense stream of glowing embers (one every TIP_SPARK_DT = 5 ms) straight off the sweeping blade tip, trailing behind its motion
     if (fxApi && p >= SLASH.p0 && p <= SLASH.p1) {
       bladeRig.updateWorldMatrix(true, false);
       _tip.set(0, 0.05, BLADE_STYLES[cos.blade].len).applyMatrix4(bladeRig.matrixWorld);
       if (tipOn) {
-        sparkAcc = Math.min(sparkAcc + dt, TIP_SPARK_DT * 3);
+        sparkAcc = Math.min(sparkAcc + dt, TIP_SPARK_DT * TIP_SPARK_MAX);
         let dx = tipPrev.x - _tip.x, dy = tipPrev.y - _tip.y, dz = tipPrev.z - _tip.z;
         const dl = Math.hypot(dx, dy, dz);
         if (dl > 1e-4) { dx /= dl; dy /= dl; dz /= dl; } else { dx = dz = 0; dy = 1; }
         _sd.x = dx; _sd.y = dy + 0.35; _sd.z = dz;
-        for (let n = 0; n < 2 && sparkAcc >= TIP_SPARK_DT; n++) { sparkAcc -= TIP_SPARK_DT; fxApi.spark(_tip, _sd, emberCol, 1, 'ember'); }
+        for (let n = 0; n < TIP_SPARK_MAX && sparkAcc >= TIP_SPARK_DT; n++) { sparkAcc -= TIP_SPARK_DT; fxApi.spark(_tip, _sd, emberCol, 1, 'ember'); }
       } else sparkAcc = 0;
       tipPrev.copy(_tip); tipOn = true;
     } else tipOn = false;
@@ -953,13 +959,13 @@ function createPuppet(scene, cosmetics, fxApi) {
       trail.visible = true; trail.position.y = BLADE.pivot[1] * k;
       const upper = attackType === 'uppercut';                            // the arc stands up in the YZ plane for an uppercut (sweeps low -> high)
       trail.rotation.z = upper ? Math.PI / 2 : 0; trail.position.x = upper ? UPPER.x : 0;
-      const a = trailCol.array, n = SLASH.trailSegs;
+      const a = trailCol.array, n = SLASH.trailSegs, V4 = TRAIL_V * 4;
       for (let i = 0; i <= n; i++) {
         const ui = i / n, age = u - ui;
         let al = 0;
-        if (age >= 0) al = Math.pow(Math.max(0, 1 - age / (SLASH.trailTail + 0.3 * fast)), 1.4) * fade;   // a fast slash drags a longer arc
-        const o = i * 16;                                                 // 4 vertices x 4 floats: [edge, edge, body, tail] alpha at +3
-        a[o + 3] = al; a[o + 7] = al * 0.95; a[o + 11] = al * 0.55; a[o + 15] = al * 0.04;
+        if (age >= 0) al = Math.pow(Math.max(0, 1 - age / (SLASH.trailTail + 0.3 * fast)), 1.3) * fade;   // a fast slash drags a longer arc
+        const o = i * V4;                                                 // 5 vertices x 4 floats: [edge, edge, body, amber, crimson] alpha at +3
+        a[o + 3] = al; a[o + 7] = al; a[o + 11] = al * 0.85; a[o + 15] = al * 0.6; a[o + 19] = al * 0.06;
       }
       trailCol.needsUpdate = true;
     } else trail.visible = false;
@@ -1433,11 +1439,11 @@ export function createScene() {
     }
   }
   // ---- CLASH FX (all pooled, zero allocation per hit) ----------------------------------------------------------------------------------------------------
-  // Sparks: ONE InstancedMesh of 64 hot streaks (0.032 x 0.032 x 0.55) = 1 draw call. Additive material, so "fading" is the instance colour going to black and the streak shrinking; no per-instance alpha needed.
+  // Sparks: ONE InstancedMesh of 128 hot streaks (0.036 x 0.036 x 0.6) = 1 draw call. Additive material, so "fading" is the instance colour going to black and the streak shrinking; no per-instance alpha needed.
   // mode 'cone' = a spray around `dir` (knockback direction), 'sphere' = a 360 degree burst, 'ground' = a radial spray along the floor (dive-slam touchdown),
   // 'ember' = slow, tiny, long-lived embers shed off the sweeping blade tip (trail behind `dir`).
-  const SPARK_N = 64, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
-  const sparkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.032, 0.032, 0.55),
+  const SPARK_N = 128, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
+  const sparkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.036, 0.036, 0.6),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }), SPARK_N);
   sparkMesh.frustumCulled = false; sparkMesh.castShadow = false; sparkMesh.receiveShadow = false; sparkMesh.renderOrder = 5;
   const sPos = new Float32Array(SPARK_N * 3), sVel = new Float32Array(SPARK_N * 3), sCol = new Float32Array(SPARK_N * 3), sLife = new Float32Array(SPARK_N), sMax = new Float32Array(SPARK_N);
@@ -1455,13 +1461,13 @@ export function createScene() {
       const i = sparkHead; sparkHead = (sparkHead + 1) % SPARK_N;
       let dx, dy, dz, sp, life = 0.28 + Math.random() * 0.24, ox = 0, oz = 0;
       if (mode === 'sphere') {
-        dx = rnd2(); dy = rnd2(); dz = rnd2(); const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 5 + Math.random() * 8;
+        dx = rnd2(); dy = rnd2(); dz = rnd2(); const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 5 + Math.random() * 9; life += 0.06;
       } else if (mode === 'ground') {
-        const a = Math.random() * 6.2832; dx = Math.cos(a); dz = Math.sin(a); dy = 0.1 + Math.random() * 0.3; sp = 6 + Math.random() * 8; ox = dx * 0.4; oz = dz * 0.4; life += 0.1;
+        const a = Math.random() * 6.2832; dx = Math.cos(a); dz = Math.sin(a); dy = 0.1 + Math.random() * 0.3; sp = 6 + Math.random() * 9; ox = dx * 0.4; oz = dz * 0.4; life += 0.12;
       } else if (mode === 'ember') {
         dx = bx + rnd2() * 0.9; dy = by + rnd2() * 0.9; dz = bz + rnd2() * 0.9; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 1.2 + Math.random() * 3.2; life = 0.3 + Math.random() * 0.3;
       } else {
-        dx = bx + rnd2() * 0.6; dy = by + rnd2() * 0.6; dz = bz + rnd2() * 0.6; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 6 + Math.random() * 9;
+        dx = bx + rnd2() * 0.6; dy = by + rnd2() * 0.6; dz = bz + rnd2() * 0.6; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 6 + Math.random() * 10;
       }
       sPos[i * 3] = pos.x + ox; sPos[i * 3 + 1] = pos.y; sPos[i * 3 + 2] = pos.z + oz;
       sVel[i * 3] = dx * sp; sVel[i * 3 + 1] = dy * sp; sVel[i * 3 + 2] = dz * sp;
@@ -1486,10 +1492,10 @@ export function createScene() {
       if (sPos[i3 + 1] < 0.01) { sPos[i3 + 1] = 0.01; sVel[i3 + 1] = Math.abs(sVel[i3 + 1]) * 0.2; }
       const f = sLife[i] / sMax[i], spd = Math.hypot(sVel[i3], sVel[i3 + 1], sVel[i3 + 2]);
       if (spd > 0.01) sQ.setFromUnitVectors(Z_AXIS, sV.set(sVel[i3] / spd, sVel[i3 + 1] / spd, sVel[i3 + 2] / spd));
-      sS.set(0.35 + 0.65 * f, 0.35 + 0.65 * f, Math.min(1.6, 0.25 + spd * 0.07) * (0.4 + 0.6 * f));
+      sS.set(0.35 + 0.65 * f, 0.35 + 0.65 * f, Math.min(1.8, 0.25 + spd * 0.08) * (0.4 + 0.6 * f));
       sM.compose(sP.set(sPos[i3], sPos[i3 + 1], sPos[i3 + 2]), sQ, sS);
       sparkMesh.setMatrixAt(i, sM);
-      const g = Math.pow(f, 0.6) * 1.6;                                // hotter than before: the streaks burn above 1.0 (additive, un-tonemapped) until they cool
+      const g = Math.pow(f, 0.6) * 1.8;                                // hotter than before: the streaks burn above 1.0 (additive, un-tonemapped) until they cool
       sparkMesh.setColorAt(i, sC.setRGB(sCol[i3] * g, sCol[i3 + 1] * g, sCol[i3 + 2] * g));
     }
     sparksLive = live;
@@ -1544,23 +1550,28 @@ export function createScene() {
     dustMesh.instanceMatrix.needsUpdate = true; if (dustMesh.instanceColor) dustMesh.instanceColor.needsUpdate = true;
   }
 
-  // Clash waves: 6 pooled groups (a camera-facing shock ring + a core flash sphere), 0.22 s expand + fade. Drawn on top (depthTest off) so a clash is readable even inside the pods.
-  const WAVE_N = 6, WAVE_T = 0.22;
-  const waveRingGeo = new THREE.RingGeometry(0.8, 1, 40), waveCoreGeo = new THREE.SphereGeometry(1, 12, 8);
+  // Clash waves: 8 pooled billboard groups, 0.28 s each. Every clash is now DOUBLE-RINGED: a fast outer shock ring (glow colour, white-hot), a second slightly delayed, thicker inner ring in
+  // molten amber that chases it outward, and an intense core flash that blooms then collapses. All additive and drawn on top (depthTest off) so a clash is explosive and readable even inside the pods.
+  const WAVE_N = 8, WAVE_T = 0.28;
+  const waveRingGeo = new THREE.RingGeometry(0.82, 1, 48), waveRing2Geo = new THREE.RingGeometry(0.6, 1, 48), waveCoreGeo = new THREE.SphereGeometry(1, 14, 10);
   const waves = [];
   for (let i = 0; i < WAVE_N; i++) {
-    const mk = () => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.NormalBlending, depthWrite: false, depthTest: false, toneMapped: false, fog: false });
-    const ringMat = mk(), coreMat = mk(), grp = new THREE.Group(), ring = new THREE.Mesh(waveRingGeo, ringMat), core = new THREE.Mesh(waveCoreGeo, coreMat);
-    for (const o of [ring, core]) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; o.renderOrder = 6; }
-    grp.add(ring); grp.add(core); grp.visible = false; scene.add(grp);
-    waves.push({ grp, ring, core, ringMat, coreMat, t: -1, s: 1 });
+    const mk = () => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false, fog: false });
+    const ringMat = mk(), ring2Mat = mk(), coreMat = mk(), grp = new THREE.Group();
+    const ring = new THREE.Mesh(waveRingGeo, ringMat), ring2 = new THREE.Mesh(waveRing2Geo, ring2Mat), core = new THREE.Mesh(waveCoreGeo, coreMat);
+    for (const o of [ring, ring2, core]) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; o.renderOrder = 6; }
+    ring2.position.z = 0.01; core.position.z = 0.02;
+    grp.add(ring); grp.add(ring2); grp.add(core); grp.visible = false; scene.add(grp);
+    waves.push({ grp, ring, ring2, core, ringMat, ring2Mat, coreMat, t: -1, s: 1 });
   }
-  // pos = {x, y, z} metres (the contact point); color = hex / THREE.Color; scale ~ 1 = a 1.75 m ring
+  // pos = {x, y, z} metres (the contact point); color = hex / THREE.Color; scale ~ 1 = a 2.1 m outer ring
   function spawnClashWave(pos, color, scale = 1) {
     let w = waves.find((q) => q.t < 0);
     if (!w) w = waves.reduce((a, b) => (a.t > b.t ? a : b));            // all busy: recycle the oldest
     const c = new THREE.Color(color == null ? 0xffffff : color);
-    w.ringMat.color.copy(c).lerp(WHITE, 0.25); w.coreMat.color.copy(c).lerp(WHITE, 0.7);
+    w.ringMat.color.copy(c).lerp(WHITE, 0.45);                           // outer ring: the glow colour, pushed white-hot
+    w.ring2Mat.color.copy(c).lerp(EMBER_HOT, 0.55);                      // inner chaser: molten amber
+    w.coreMat.color.copy(c).lerp(WHITE, 0.85);                           // core flash: near white
     w.grp.position.set(pos.x, pos.y, pos.z); w.t = 0; w.s = scale; w.grp.visible = true;
   }
   function updateWaves(dt) {
@@ -1570,9 +1581,11 @@ export function createScene() {
       const k = w.t / WAVE_T;
       if (k >= 1) { w.t = -1; w.grp.visible = false; continue; }
       const e = 1 - Math.pow(1 - k, 3);
-      w.grp.quaternion.copy(camera.quaternion);                          // the ring always faces the camera
-      w.ring.scale.setScalar((0.25 + 1.5 * e) * w.s); w.ringMat.opacity = 0.85 * Math.pow(1 - k, 1.5);
-      w.core.scale.setScalar((0.3 + 0.45 * e) * w.s); w.coreMat.opacity = 0.9 * Math.pow(1 - k, 2.5);
+      const k2 = clamp01((k - 0.14) / 0.86), e2 = 1 - Math.pow(1 - k2, 3);   // the second ring starts 14 % later and chases the first
+      w.grp.quaternion.copy(camera.quaternion);                          // the rings always face the camera
+      w.ring.scale.setScalar((0.25 + 1.9 * e) * w.s); w.ringMat.opacity = 0.95 * Math.pow(1 - k, 1.4);
+      w.ring2.scale.setScalar((0.15 + 1.35 * e2) * w.s); w.ring2Mat.opacity = k < 0.14 ? 0 : 0.85 * Math.pow(1 - k2, 1.2);
+      w.core.scale.setScalar((0.3 + 0.65 * e) * w.s * (1 - 0.35 * k)); w.coreMat.opacity = 1.0 * Math.pow(1 - k, 2.2);
     }
   }
 
