@@ -504,8 +504,8 @@ io.on('connection', (socket) => {
     if (!p.joined || p.dead || p.ragdoll || p.respawnPending || !d || typeof d !== 'object') return;   // KO'd / tumbling / falling pods cannot swing
     const now = Date.now();
     if (now < p.stunUntil) return;                                                  // staggered by a perfect parry
-    const afterHit2 = (p.chain || 0) % 3 === 2 && now - (p.chainAt || 0) <= COMBO_WINDOW_MS + COMBO_SLACK_MS;   // the client's cooldown after chain hit 2 is 12 % shorter
-    if (now - p.lastSlash < MELEE.cooldown * p.bladeStats.cdMult * 1000 * (afterHit2 ? COMBO_HIT2_CD : 1) - SLASH_SLACK_MS) return;   // cooldown gate (client enforces the exact value)
+    const inChain = ((p.chain || 0) % 3 === 1 || (p.chain || 0) % 3 === 2) && now - (p.chainAt || 0) <= COMBO_WINDOW_MS + COMBO_SLACK_MS;   // snappy 0.68x chain tempo after hits 1 & 2, full recovery after hit 3 finisher
+    if (now - p.lastSlash < MELEE.cooldown * p.bladeStats.cdMult * 1000 * (inChain ? COMBO_CHAIN_CD : 1) - SLASH_SLACK_MS) return;   // cooldown gate (client enforces the exact value)
     p.lastSlash = now;
     // contextual move: an uppercut is only believed shortly after the client reported sliding; 'slam' = an Air Dive started (the damage comes with the touchdown 'slam')
     const type = d.type === 'slam' ? 'slam' : d.type === 'uppercut' && now - p.slidingAt < 400 ? 'uppercut' : 'slash';
