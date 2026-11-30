@@ -117,13 +117,13 @@
   #hurt.show { animation: hurt .45s ease-out; }
   @keyframes hurt { 0% { opacity: 1; } 100% { opacity: 0; } }
 
-  /* IMPACT FLASH (ufotable style): a 2-frame (~35 ms, main.js sets the exact duration from JUICE.impactFlash) full-screen cut: frame 1 = hard white, frame 2 = crushed black, then gone.
+  /* IMPACT FLASH (ufotable style): a 2-frame (~35 ms, main.js sets the exact duration from JUICE.impactFlash) full-screen cut: frame 1 = a subtle 0.15 white, frame 2 = a faint dark, then gone.
      Restarted through the .on class on heavy hits (>= 60 dmg), perfect parries and KOs. Opacity only, so it is compositor-cheap. */
   #impactFlash { position: fixed; inset: 0; z-index: 6; pointer-events: none; opacity: 0; background: #fff; }
   #impactFlash.on { animation: impactflash .035s steps(1, end) 1; }
   @keyframes impactflash {
-    0%   { opacity: .82; background: #fff; }
-    50%  { opacity: .5;  background: #05060a; }
+    0%   { opacity: .15; background: #fff; }
+    50%  { opacity: .12; background: #05060a; }
     100% { opacity: 0;   background: #05060a; }
   }
 

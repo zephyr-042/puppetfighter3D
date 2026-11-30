@@ -31,8 +31,8 @@
 //            DirectionalLight (castShadow = false) opposite the moonlight so pods and edges pop from the background.
 // Draw-call budget per puppet: pod 3-5 meshes + blade rig 3 (+1 flare, +5 dual) + wings 2 static + 6 feathers (only visible above 400 u/s). Chassis / blade geometry is merged per type and cached.
 // createPreviewRenderer(canvas, cosmetics) renders a live turntable puppet (the lobby preview) on its own canvas: it uses the SAME createPuppet, so it shows exactly these pods, blades and trails.
-// CLASH FX (createScene): spawnSparks(pos, dir, color, count, mode) = ONE pooled InstancedMesh of 128 glowing streaks (1 draw call, no shadows; fade by colour, shrink by scale; modes cone / sphere / ground / ember),
-// spawnClashWave(pos, color, scale) = a pool of 8 billboard groups (TWO offset concentric additive shock rings + an intense core flash, 0.28 s), spawnDust(pos, count). puppet.flashHit(color) pulses the hull for 0.09 s.
+// CLASH FX (createScene): spawnSparks(pos, dir, color, count, mode) = ONE pooled InstancedMesh of 256 glowing streaks (color null / 'fire' = the forged-steel orange / crimson / golden palette) (1 draw call, no shadows; fade by colour, shrink by scale; modes cone / sphere / ground / ember),
+// spawnClashWave(pos, color, scale, mode, opts) = a pool of 8 billboard groups of razor-thin tapered light-blades: mode 'cut' = ONE anime slash-cut that shoots out lengthwise while pinching to nothing (0.16 s), mode 'clash' = two crossed blades (X) + a 4-point star glint (0.18 s); no rings, no opaque core, the pods stay visible. spawnDust(pos, count). puppet.flashHit(color) pulses the hull for 0.09 s.
 // All of it is pooled: nothing allocates per hit.
 // Meshes are built from the same map data and helpers (game/maps.js) as the physics colliders, so they always match.
 // Accent bands are collected into a handful of InstancedMesh batches (one draw call per colour / shape, no shadows) to keep District at 60+ FPS.
@@ -196,6 +196,7 @@ export function buildRampGeometry(r) {
 const ARMOR_DARKEN = 0.06, INNER_EMISSIVE = 1.15, CORE_EMISSIVE = 1.35, BLADE_EMISSIVE = 2.2, FLASH_TIME = 0.18, HIT_PULSE_TIME = 0.09;
 const RECOIL_TIME = 0.12, RECOIL_ANG = 0.3;                              // flashHit knockback recoil: 120 ms, up to 0.3 rad tilt about the feet
 const DARK_STEEL = new THREE.Color(0x10141b), WHITE = new THREE.Color(0xffffff), Y_AXIS = new THREE.Vector3(0, 1, 0);
+const FIRE_SPARKS = [new THREE.Color(0xff7b14), new THREE.Color(0xff2a0c), new THREE.Color(0xffb020)], FIRE_CORE = new THREE.Color(0xffd070);   // forged-steel clash palette: blazing orange, deep crimson, golden orange + a rare hot core
 const EMBER_HOT = new THREE.Color(0xffa040), CRIMSON = new THREE.Color(0xff2a1a), AMBER = new THREE.Color(0xff8a1e);
 
 // Floating energy blade (metres, mount / feet space). The hilt hovers at `pivot` = off the RIGHT side (x -0.55), shoulder height (y 1.05), slightly forward (z 0.2).
@@ -1442,7 +1443,7 @@ export function createScene() {
   // Sparks: ONE InstancedMesh of 128 hot streaks (0.036 x 0.036 x 0.6) = 1 draw call. Additive material, so "fading" is the instance colour going to black and the streak shrinking; no per-instance alpha needed.
   // mode 'cone' = a spray around `dir` (knockback direction), 'sphere' = a 360 degree burst, 'ground' = a radial spray along the floor (dive-slam touchdown),
   // 'ember' = slow, tiny, long-lived embers shed off the sweeping blade tip (trail behind `dir`).
-  const SPARK_N = 128, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
+  const SPARK_N = 256, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
   const sparkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.036, 0.036, 0.6),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }), SPARK_N);
   sparkMesh.frustumCulled = false; sparkMesh.castShadow = false; sparkMesh.receiveShadow = false; sparkMesh.renderOrder = 5;
@@ -1454,7 +1455,8 @@ export function createScene() {
   const rnd2 = () => Math.random() * 2 - 1;
   // pos = {x, y, z} metres; dir = {x, y, z} (any length; null = up); color = hex number or THREE.Color
   function spawnSparks(pos, dir, color, count = 12, mode = 'cone') {
-    sBase.set(color == null ? 0xffffff : color).lerp(WHITE, mode === 'ember' ? 0.15 : 0.4);   // hotter: pushed toward white-hot
+    const fiery = (color == null || color === 'fire') && mode !== 'ember';                // fiery palette per streak; any other colour = a blade-glow accent kept true (barely warmed, never washed to white)
+    if (!fiery) sBase.set(color == null || color === 'fire' ? 0xffffff : color).lerp(WHITE, mode === 'ember' ? 0.15 : 0.1);
     let bx = 0, by = 1, bz = 0;
     if (dir) { const l = Math.hypot(dir.x, dir.y, dir.z) || 1; bx = dir.x / l; by = dir.y / l; bz = dir.z / l; }
     for (let k = 0; k < count; k++) {
@@ -1472,6 +1474,7 @@ export function createScene() {
       sPos[i * 3] = pos.x + ox; sPos[i * 3 + 1] = pos.y; sPos[i * 3 + 2] = pos.z + oz;
       sVel[i * 3] = dx * sp; sVel[i * 3 + 1] = dy * sp; sVel[i * 3 + 2] = dz * sp;
       const v = 0.8 + 0.2 * Math.random();
+      if (fiery) { const q = Math.random(); sBase.copy(q < 0.1 ? FIRE_CORE : FIRE_SPARKS[q < 0.45 ? 0 : q < 0.75 ? 1 : 2]); }   // ~35 % orange, ~30 % crimson, ~25 % golden, ~10 % hot core
       sCol[i * 3] = sBase.r * v; sCol[i * 3 + 1] = sBase.g * v; sCol[i * 3 + 2] = sBase.b * v;
       sLife[i] = sMax[i] = life;
     }
@@ -1495,7 +1498,7 @@ export function createScene() {
       sS.set(0.35 + 0.65 * f, 0.35 + 0.65 * f, Math.min(1.8, 0.25 + spd * 0.08) * (0.4 + 0.6 * f));
       sM.compose(sP.set(sPos[i3], sPos[i3 + 1], sPos[i3 + 2]), sQ, sS);
       sparkMesh.setMatrixAt(i, sM);
-      const g = Math.pow(f, 0.6) * 1.8;                                // hotter than before: the streaks burn above 1.0 (additive, un-tonemapped) until they cool
+      const g = Math.pow(f, 0.6) * 1.3;                                // bright but NOT over-driven: >1.5 would clip orange / red channels together and wash the streaks to white
       sparkMesh.setColorAt(i, sC.setRGB(sCol[i3] * g, sCol[i3 + 1] * g, sCol[i3 + 2] * g));
     }
     sparksLive = live;
@@ -1550,42 +1553,70 @@ export function createScene() {
     dustMesh.instanceMatrix.needsUpdate = true; if (dustMesh.instanceColor) dustMesh.instanceColor.needsUpdate = true;
   }
 
-  // Clash waves: 8 pooled billboard groups, 0.28 s each. Every clash is now DOUBLE-RINGED: a fast outer shock ring (glow colour, white-hot), a second slightly delayed, thicker inner ring in
-  // molten amber that chases it outward, and an intense core flash that blooms then collapses. All additive and drawn on top (depthTest off) so a clash is explosive and readable even inside the pods.
-  const WAVE_N = 8, WAVE_T = 0.28;
-  const waveRingGeo = new THREE.RingGeometry(0.82, 1, 48), waveRing2Geo = new THREE.RingGeometry(0.6, 1, 48), waveCoreGeo = new THREE.SphereGeometry(1, 14, 10);
+  // Clash waves: 8 pooled billboard groups. NO rings and NO solid core (they hid the opponent). Everything is a razor-thin additive DIAMOND light-blade (2.8 m long, 0.075 m wide at the
+  // centre, needle points at both ends) drawn on top (depthTest off), each with a wider soft glow twin:
+  //   'cut'   one anime slash-cut (~28 deg, or along the knockback direction as seen by the camera; mirrored for an uppercut) shooting outward lengthwise (scale.x 0.25 -> 1.45) while pinching
+  //           razor-thin (scale.y 1 -> 0) over 0.16 s: a crisp scar, the pod stays visible behind it
+  //   'clash' two crossed light-blades forming an X at the contact point + a 4-point star glint (~0.55 m radius) that flares and pinches out over 0.18 s: steel locking on steel
+  const WAVE_N = 8, CUT_T = 0.16, CLASH_T = 0.18;
+  const bladeShape = new THREE.Shape(); bladeShape.moveTo(-1, 0); bladeShape.lineTo(0, 1); bladeShape.lineTo(1, 0); bladeShape.lineTo(0, -1); bladeShape.closePath();
+  const waveBladeGeo = new THREE.ShapeGeometry(bladeShape).scale(1.4, 0.0375, 1);                // 2.8 m x 0.075 m diamond
+  const starShape = new THREE.Shape();
+  for (let k = 0; k < 8; k++) { const r = k % 2 ? 0.07 : 1, a = k * Math.PI / 4 + Math.PI / 2; k ? starShape.lineTo(Math.cos(a) * r, Math.sin(a) * r) : starShape.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+  starShape.closePath();
+  const waveStarGeo = new THREE.ShapeGeometry(starShape).scale(0.55, 0.55, 1);                  // 4-point glint, 0.55 m radius
   const waves = [];
   for (let i = 0; i < WAVE_N; i++) {
     const mk = () => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false, fog: false });
-    const ringMat = mk(), ring2Mat = mk(), coreMat = mk(), grp = new THREE.Group();
-    const ring = new THREE.Mesh(waveRingGeo, ringMat), ring2 = new THREE.Mesh(waveRing2Geo, ring2Mat), core = new THREE.Mesh(waveCoreGeo, coreMat);
-    for (const o of [ring, ring2, core]) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; o.renderOrder = 6; }
-    ring2.position.z = 0.01; core.position.z = 0.02;
-    grp.add(ring); grp.add(ring2); grp.add(core); grp.visible = false; scene.add(grp);
-    waves.push({ grp, ring, ring2, core, ringMat, ring2Mat, coreMat, t: -1, s: 1 });
+    const grp = new THREE.Group(), parts = {};
+    for (const [key, geo, z] of [['glowA', waveBladeGeo, 0], ['glowB', waveBladeGeo, 0.002], ['coreA', waveBladeGeo, 0.004], ['coreB', waveBladeGeo, 0.006], ['star', waveStarGeo, 0.008]]) {
+      const mat = mk(), o = new THREE.Mesh(geo, mat); o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; o.renderOrder = 6; o.position.z = z; o.visible = false;
+      grp.add(o); parts[key] = o; parts[key + 'Mat'] = mat;
+    }
+    grp.visible = false; scene.add(grp);
+    waves.push({ grp, ...parts, t: -1, mode: 'cut', ang: 0, len: 1 });
   }
-  // pos = {x, y, z} metres (the contact point); color = hex / THREE.Color; scale ~ 1 = a 2.1 m outer ring
-  function spawnClashWave(pos, color, scale = 1) {
+  const _wd = new THREE.Vector3(), _wq = new THREE.Quaternion();
+  // pos = {x, y, z} metres (the contact point); color = hex / THREE.Color (the glow of the soft twin); scale ~ 1 = a normal hit (it only stretches the length a little)
+  // mode 'cut' | 'clash'; opts = { dir: {x, y, z} knockback / slash vector (world), uppercut: bool }
+  function spawnClashWave(pos, color, scale = 1, mode = 'cut', opts = null) {
     let w = waves.find((q) => q.t < 0);
     if (!w) w = waves.reduce((a, b) => (a.t > b.t ? a : b));            // all busy: recycle the oldest
-    const c = new THREE.Color(color == null ? 0xffffff : color);
-    w.ringMat.color.copy(c).lerp(WHITE, 0.45);                           // outer ring: the glow colour, pushed white-hot
-    w.ring2Mat.color.copy(c).lerp(EMBER_HOT, 0.55);                      // inner chaser: molten amber
-    w.coreMat.color.copy(c).lerp(WHITE, 0.85);                           // core flash: near white
-    w.grp.position.set(pos.x, pos.y, pos.z); w.t = 0; w.s = scale; w.grp.visible = true;
+    const c = new THREE.Color(color == null ? 0xffffff : color), clash = mode === 'clash';
+    w.glowAMat.color.copy(c); w.glowBMat.color.copy(c);
+    w.coreAMat.color.copy(c).lerp(WHITE, 0.7); w.coreBMat.color.copy(c).lerp(WHITE, 0.7); w.starMat.color.copy(c).lerp(WHITE, 0.55);
+    let ang = 28 * Math.PI / 180;                                        // default anime diagonal
+    if (!clash && opts && opts.dir) {                                    // tilt along the knockback / slash vector as the camera sees it
+      _wd.set(opts.dir.x, opts.dir.y, opts.dir.z).applyQuaternion(_wq.copy(camera.quaternion).invert());
+      if (Math.hypot(_wd.x, _wd.y) > 0.05) { ang = Math.atan2(_wd.y, _wd.x); if (_wd.x < 0) ang += Math.PI; }   // keep the blade pointing right-ish (a line has no head)
+    }
+    if (!clash && opts && opts.uppercut) ang = -ang;                     // flipped vertically for an uppercut
+    w.mode = mode; w.ang = ang; w.len = clash ? 0.55 + 0.25 * scale : 0.65 + 0.35 * scale;
+    w.glowA.visible = w.coreA.visible = true;
+    w.glowB.visible = w.coreB.visible = w.star.visible = clash;
+    w.grp.position.set(pos.x, pos.y, pos.z); w.t = 0; w.grp.visible = true;
   }
   function updateWaves(dt) {
     for (const w of waves) {
       if (w.t < 0) continue;
       w.t += dt;
-      const k = w.t / WAVE_T;
+      const clash = w.mode === 'clash', k = w.t / (clash ? CLASH_T : CUT_T);
       if (k >= 1) { w.t = -1; w.grp.visible = false; continue; }
-      const e = 1 - Math.pow(1 - k, 3);
-      const k2 = clamp01((k - 0.14) / 0.86), e2 = 1 - Math.pow(1 - k2, 3);   // the second ring starts 14 % later and chases the first
-      w.grp.quaternion.copy(camera.quaternion);                          // the rings always face the camera
-      w.ring.scale.setScalar((0.25 + 1.9 * e) * w.s); w.ringMat.opacity = 0.95 * Math.pow(1 - k, 1.4);
-      w.ring2.scale.setScalar((0.15 + 1.35 * e2) * w.s); w.ring2Mat.opacity = k < 0.14 ? 0 : 0.85 * Math.pow(1 - k2, 1.2);
-      w.core.scale.setScalar((0.3 + 0.65 * e) * w.s * (1 - 0.35 * k)); w.coreMat.opacity = 1.0 * Math.pow(1 - k, 2.2);
+      w.grp.quaternion.copy(camera.quaternion);                          // everything faces the camera
+      const e = 1 - Math.pow(1 - k, 3), pinch = Math.max(0, 1 - Math.pow(k, 1.6)), fade = Math.pow(1 - k, 0.8);
+      if (!clash) {                                                      // single cut: shoots outward lengthwise while pinching razor-thin
+        const sx = (0.25 + 1.2 * e) * w.len;
+        w.coreA.rotation.z = w.glowA.rotation.z = w.ang;
+        w.coreA.scale.set(sx, pinch, 1); w.glowA.scale.set(sx * 0.92, pinch * 2.6, 1);
+        w.coreAMat.opacity = fade; w.glowAMat.opacity = 0.55 * fade;
+      } else {                                                           // crossed steel: two blades at +-45 deg + the star glint (flares fast, then pinches out)
+        const sx = (0.3 + 0.9 * e) * w.len;
+        w.coreA.rotation.z = w.glowA.rotation.z = Math.PI / 4; w.coreB.rotation.z = w.glowB.rotation.z = -Math.PI / 4;
+        for (const [core, glow] of [[w.coreA, w.glowA], [w.coreB, w.glowB]]) { core.scale.set(sx, pinch, 1); glow.scale.set(sx * 0.92, pinch * 2.6, 1); }
+        w.coreAMat.opacity = w.coreBMat.opacity = fade; w.glowAMat.opacity = w.glowBMat.opacity = 0.5 * fade;
+        const fl = k < 0.3 ? k / 0.3 : 1, sp = (0.5 + 0.65 * fl) * w.len * 1.2;
+        w.star.scale.set(sp * (0.4 + 0.6 * pinch), sp * pinch, 1); w.starMat.opacity = Math.pow(1 - k, 1.1);
+      }
     }
   }
 

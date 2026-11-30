@@ -28,10 +28,10 @@
 //          (heavier on the Cleaver, sharper on the Fang); armoured knight boots on stone (a heel thud + plate clink + grit per stride, paced by ground speed through `stepTimer`), a concrete
 //          push-off slam (115 -> 30 Hz + stone crunch) on jumps, wall-kicks and landings (landings scale with the fall velocity); every hit / parry / block is DRY (60-110 ms decay):
 //          iron-on-plate clang + a 135 -> 32 Hz sub-chest thud, no floaty synth tails.
-//   FEEL   a 22 ms micro hit-stop + light shake on every normal landed hit, a 2-frame white -> black #impactFlash on heavy hits / perfect parries / KOs, denser + hotter sparks,
+//   FEEL   a 22 ms micro hit-stop + light shake on every normal landed hit, a 2-frame white -> black #impactFlash on heavy hits / perfect parries / KOs, fiery orange-red sparks, anime slash-cuts and crossed-steel clash flares,
 //          dust / ember puffs on landings, jumps, wall-kicks and dashes, and a camera roll + forward nudge that follows YOUR cleave (settles in the recovery).
-//   FX+    (this pass) 128-streak spark pool: blade hits throw 22-45 streaks along the knockback cone, perfect parries a 60-streak cyan + gold 360 degree burst, dive slams 50 radial ground streaks;
-//          every clash wave is now a double shock ring + core flash.
+//   FX+    (this pass) 256-streak spark pool in a fiery orange / crimson / golden palette: blade hits throw 20-30 streaks (35-55 on heavy hits / KOs) along the knockback cone, perfect parries a 55-streak 360 degree burst, dive slams 42 radial ground streaks;
+//          hits draw one razor anime slash-cut, parries and blocks crossed light-blades (X) + a star glint: no more bullseye rings. #impactFlash is a subtle 0.15 contrast cut.
 // Loads after: everything
 
 import * as THREE from 'three';
@@ -679,12 +679,13 @@ async function boot() {
     if (def) { def.flash(perfect ? 1 : 0.5); def.flashHit(0xffffff); }
     audio.play(perfect ? 'clang' : 'block', vol);
     if (point) {                                                     // clash visuals at the exact contact point
-      if (perfect) {                                                 // PERFECT parry: 60-streak 360 degree cyan + gold burst (30 + 30) and a big double shock ring
-        view.spawnSparks(point, null, 0x00f5d4, 30, 'sphere'); view.spawnSparks(point, null, 0xffd24a, 30, 'sphere');
-        view.spawnClashWave(point, 0xffe38a, 2.1);
-        view.spawnClashWave(point, 0x00f5d4, 1.3);
-      } else {                                                       // regular block: a blue spray and a small double ring
-        view.spawnSparks(point, null, 0x4d8dff, 16, 'sphere'); view.spawnClashWave(point, 0x4d8dff, 0.9);
+      const accent = bladeGlow(defenderId);                          // the defender's blade-glow colour: a small accent sprinkled into the fire
+      if (perfect) {                                                 // PERFECT parry: 55 fiery orange-red streaks in a 360 degree burst + glow accents, crossed blades (X) and a star glint
+        view.spawnSparks(point, null, 'fire', 55, 'sphere'); view.spawnSparks(point, null, accent, 10, 'sphere');
+        view.spawnClashWave(point, 0xffb020, 1.9, 'clash');
+      } else {                                                       // regular block: 26 fiery streaks + accents and a smaller X
+        view.spawnSparks(point, null, 'fire', 26, 'sphere'); view.spawnSparks(point, null, accent, 6, 'sphere');
+        view.spawnClashWave(point, 0xff7b14, 1.0, 'clash');
       }
     }
     if (!perfect) { if (meDef) toast('BLOCKED', 0.7); return; }
@@ -703,9 +704,8 @@ async function boot() {
     if (!joined) return;
     view.spawnShockwave(x, y, z, m(MELEE.diveRadius), 0.3);
     const gl = bladeGlow(attackerId);
-    view.spawnSparks({ x, y: y + 0.08, z }, null, gl, 50, 'ground');           // 50-streak radial ground spray
+    view.spawnSparks({ x, y: y + 0.08, z }, null, 'fire', 42, 'ground'); view.spawnSparks({ x, y: y + 0.08, z }, null, gl, 8, 'ground');   // fiery radial ground spray + glow accents
     view.spawnDust({ x, y, z }, 14);                                            // plus a heavy dust / ember puff
-    view.spawnClashWave({ x, y: y + 0.35, z }, gl, 2.4);
     const mine = attackerId === myId, f = feetPos(pv), near = mine ? 1 : Math.max(0, 1 - Math.hypot(x - f.x, z - f.z) / 25);
     audio.play('slam', mine ? 1 : Math.max(0.1, near));
     if (near > 0.05) shakeAmp = Math.max(shakeAmp, JUICE.shakeKO * (0.35 + 0.65 * near));
@@ -803,9 +803,11 @@ async function boot() {
     const c = contactPoint(attackerId, targetId);
     if (c) {
       const l = Math.hypot(kv.x, kv.y, kv.z) || 1;
-      // 22 .. 45 streaks along the knockback cone (22 at a light hit, +18 with power, +5 on a KO), in the blade's glow colour pushed toward white-hot
-      view.spawnSparks(c, { x: kv.x / l, y: kv.y / l, z: kv.z / l }, gl, Math.min(45, 22 + Math.round(power * 18) + (kill ? 5 : 0)));
-      view.spawnClashWave(c, gl, 0.9 + power * 1.1 + (kill ? 0.6 : 0));
+      // fiery orange / crimson / golden streaks along the knockback cone: 20-30 on a normal hit, 35-55 on a heavy hit / KO, plus a few blade-glow accent streaks
+      const kd = { x: kv.x / l, y: kv.y / l, z: kv.z / l }, big = heavy || kill;
+      view.spawnSparks(c, kd, 'fire', big ? Math.min(55, 35 + Math.round(power * 20)) : Math.min(30, 20 + Math.round(power * 10)));
+      view.spawnSparks(c, kd, gl, big ? 10 : 6);
+      view.spawnClashWave(c, gl, 0.9 + power * 1.1 + (kill ? 0.6 : 0), 'cut', { dir: kv, uppercut: kv.y > Math.hypot(kv.x, kv.z) * 0.8 });   // one anime slash-cut along the knockback (mirrored for an uppercut)
     }
     const tp = targetId === myId ? localPuppet : (remotes.get(targetId) || {}).puppet;
     if (tp) tp.flashHit(kill || heavy ? 0xff2a3a : 0xffffff, kv.x, kv.z);        // the struck hull pulses crimson (heavy) or white and snaps back along the knockback for 120 ms
