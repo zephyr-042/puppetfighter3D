@@ -195,8 +195,8 @@ export const MANTLE = {
 // Damage and knockback scale LINEARLY with the horizontal speed you bring into the swing (dmgSpeedMin -> dmgSpeedMax), so a b-hop / wall-run / grapple slash hits hardest.
 // The equipped blade (LOADOUTS.blades) multiplies reach / cooldown / damage / knockback / lunge on top of these numbers; the target's body multiplies the knockback it takes.
 export const MELEE = {
-  reach: 135,          // old units (4.5 m): forward reach of the cleave (measured to the target's capsule axis, + the target's radius on the server)
-  coneCos: 0.65,       // cosine of the half-angle of the cleave cone (~50 degrees each side): generous, the lunge does the rest
+  reach: 160,          // old units (4.5 m): forward reach of the cleave (measured to the target's capsule axis, + the target's radius on the server)
+  coneCos: 0.38,       // cosine of the half-angle of the cleave cone (~50 degrees each side): generous, the lunge does the rest
   cooldown: 0.68,      // s between slashes (client gate + server gate), x the blade's cdMult
   attackTime: 0.45,    // s the blade swing lasts (player state `attackT`, drives the swing in scene.js): 120 ms visible PULLBACK windup (SLASH.p0 = 0.40, the telegraph glint) + 180 ms cleave sweep / recovery. The server lands the hit 120 ms after the 'slash' request, i.e. exactly when the sweep starts
   baseDmg: 22,         // damage of a slash at (or below) dmgSpeedMin
