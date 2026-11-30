@@ -36,7 +36,7 @@ const SLASH_SLACK_MS = 80;                                        // network jit
 const WINDUP_MS = Math.round(0.52 * MELEE.attackTime * 1000);       // matches SLASH.p0 (0.52) * MELEE.attackTime in scene.js
 const SPEED_SLACK = 1.25, SPEED_SLACK_ADD = 60;                   // a claimed slash speed may exceed the speed the server last saw by 25 % + 60 units / s (state packets are 30 Hz)
 const VERT_M = MELEE.vertical * SCALE;
-const COMBO_WINDOW_MS = 1250, COMBO_SLACK_MS = 150, COMBO_HIT2_CD = 0.88, COMBO_FINISHER = 1.18;   // 3-hit chain (mirrors player.js): chain window, jitter slack, cooldown multiplier after hit 2, finisher damage / knockback
+const COMBO_WINDOW_MS = 1250, COMBO_SLACK_MS = 150, COMBO_CHAIN_CD = 0.78, COMBO_FINISHER = 1.18;   // 3-hit chain (mirrors player.js): chain window, jitter slack, cooldown multiplier after hit 2, finisher damage / knockback
 const FLAG_SLACK_MS = 120;                                        // jitter allowance on the client-reported parry / dodge windows (state packets are 30 Hz)
 const STAND_HEIGHT = 1.8;                                         // metres (72 old units)
 const CORS_ORIGINS = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()) : null;   // dev only (vite on another port)
