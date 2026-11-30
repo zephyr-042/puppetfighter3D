@@ -680,12 +680,12 @@ async function boot() {
     audio.play(perfect ? 'clang' : 'block', vol);
     if (point) {                                                     // clash visuals at the exact contact point
       const pt = { x: point.x, y: point.y + 0.35, z: point.z };      // lifted 0.35 m so the X flare clears the shoulders
-      if (perfect) {                                                 // PERFECT parry: a 360 degree explosion: 110 fiery streaks + 25 cyan / gold accents, crossed blades (X) and a star glint
-        view.spawnSparks(pt, null, 'fire', 110, 'sphere'); view.spawnSparks(pt, null, 0x00f5d4, 13, 'sphere'); view.spawnSparks(pt, null, 0xffd24a, 12, 'sphere');
-        view.spawnClashWave(pt, 0xffb824, 1.9, 'clash');
-      } else {                                                       // guard block: 55 fiery streaks + 12 blue accents and a smaller X
-        view.spawnSparks(pt, null, 'fire', 55, 'sphere'); view.spawnSparks(pt, null, 0x4d8dff, 12, 'sphere');
-        view.spawnClashWave(pt, 0xff7b14, 1.0, 'clash');
+      if (perfect) {                                                 // PERFECT parry: pure molten orange-red forged-steel spark shower + crossed blades (X)
+        view.spawnSparks(pt, null, 'fire', 95, 'sphere');
+        view.spawnClashWave(pt, 0xff9a1f, 1.9, 'clash');
+      } else {                                                       // guard block: smaller molten orange-red spark spray + smaller X
+        view.spawnSparks(pt, null, 'fire', 45, 'sphere');
+        view.spawnClashWave(pt, 0xff6a12, 1.0, 'clash');
       }
     }
     if (!perfect) { if (meDef) toast('BLOCKED', 0.7); return; }
