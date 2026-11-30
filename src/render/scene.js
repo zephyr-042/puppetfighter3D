@@ -1664,7 +1664,7 @@ export function createScene() {
 
     // ---- ATMOSPHERE: rich volumetric rooftop mist clouds (1 InstancedMesh, 64 soft camera-facing clouds across the platform & decks) ----
   const HAZE_N = 64;
-  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0xffffff, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false });
+  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0xffffff, transparent: true, opacity: 0.24, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false, fog: false });
   const hazeMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), hazeMat, HAZE_N);
   hazeMesh.frustumCulled = false; hazeMesh.castShadow = false; hazeMesh.receiveShadow = false; hazeMesh.renderOrder = 2;
   const hazeData = [];
@@ -1676,12 +1676,12 @@ export function createScene() {
       const sz = 18 + hr() * 16, ph = hr() * 6.2832, spd = 0.22 + hr() * 0.3;
       hazeData.push({ x, y, z, sz, ph, spd, flip: i & 1 ? -1 : 1 });
       hazeMesh.setMatrixAt(i, hm.compose(hp.set(x, y, z), hq.identity(), hs.set(sz, sz * 0.55, 1)));
-      hazeMesh.setColorAt(i, hc.setHex(0x637ba6));
+      hazeMesh.setColorAt(i, hc.setHex(0x1b263b));
     }
     hazeMesh.instanceMatrix.needsUpdate = true; hazeMesh.instanceColor.needsUpdate = true;
     scene.add(hazeMesh);
   }
-  const _hm = new THREE.Matrix4(), _hs = new THREE.Vector3(), _hp = new THREE.Vector3(), _hc = new THREE.Color(), _hBase = new THREE.Color(0x637ba6);
+  const _hm = new THREE.Matrix4(), _hs = new THREE.Vector3(), _hp = new THREE.Vector3(), _hc = new THREE.Color(), _hBase = new THREE.Color(0x1b263b);
   function updateHaze(tt) {
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
     for (let i = 0; i < HAZE_N; i++) {
