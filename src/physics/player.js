@@ -45,6 +45,7 @@ export function createPlayerState(cosmetics) {
            slamLanded: false,  // set on the tick the dive touches down; main.js emits 'slam' to the server and clears it
            comboStep: 0,       // 3-hit sword chain: 0 = idle, 1 = right -> left cleave, 2 = left -> right backhand, 3 = heavy diagonal finisher (set when a normal slash starts, reset after comboResetT)
            comboResetT: 0,     // s left to chain the next hit (COMBO_WINDOW after each slash); at 0 the chain restarts at hit 1
+           cleaveHopT: 0,      // s until the Hit 3 finisher's acrobatic hop fires (the cleave frame); 0 = none pending
            lungeTarget: null,  // the opponent (live feet position {x, z}) the current magnetic lunge locked onto: the burst steers softly toward it (LUNGE_TURN)
            attackT: 0, attackCd: 0, attackYaw: 0,                  // melee: s left of the blade swing (MELEE.attackTime), cooldown (MELEE.cooldown x blade.cdMult), yaw the pod faces during the swing
            lungeT: 0, lungeDelay: 0, lungeX: 0, lungeZ: 1, lungeV: 0, lungePre: 0, // magnetic lunge: s left, windup delay, direction, lunge speed (m / s), momentum handed back afterwards (m / s)
@@ -68,7 +69,8 @@ export function endGrapple(s, cd = GRAPPLE.cooldown) {
 // (the server has already applied this body's knockResist).
 // Velocity that points back at the attacker is cancelled first (so running into a slash cannot eat the knockback), then the knockback is added;
 // the vertical part lifts the pod off the floor so ground friction cannot swallow it. Grapple, dash, slide and any lunge are cut, input is ignored for `stun`.
-const COMBO_WINDOW = 1.25, COMBO_CHAIN_CD = 0.68;  // s to chain the next hit / cooldown multiplier after hits 1 & 2 (chaining feels snappier; server.js mirrors both)
+const COMBO_WINDOW = 1.25, COMBO_HIT2_CD = 0.88;   // s to chain the next hit / cooldown multiplier after hit 2 (chaining feels snappier; server.js mirrors both)
+const COMBO_WIND_FRAC = 0.23, FIRST_WIND_FRAC = 0.52, HOP3_VY = 5.2;   // windup fraction of a swing: chained hits 2 & 3 flow out of the last follow-through, hit 1 loads fully; hit 3 hops (m / s)
 const LUNGE_TURN = 5.5;                           // rad / s: how fast a lunge may bend toward its locked target
 
 export function applyKnockback(s, kx, ky, kz, stun = MELEE.hitStun) {
@@ -80,7 +82,7 @@ export function applyKnockback(s, kx, ky, kz, stun = MELEE.hitStun) {
   s.vx += kx; s.vz += kz;
   s.vy = Math.max(s.vy, 0) + ky;
   s.stunT = Math.max(s.stunT, stun);
-  s.lungeT = 0; s.lungeDelay = 0; s.lungeTarget = null; s.attackT = 0; s.dashT = 0; s.sliding = false; s.crouching = false; s.wallRunning = false; s.mantleT = 0; s.bhopTimer = 0; s.diving = false;   // a hit (or a perfect parry on YOUR slash) cancels any swing / lunge / dive on the spot
+  s.lungeT = 0; s.lungeDelay = 0; s.lungeTarget = null; s.cleaveHopT = 0; s.attackT = 0; s.dashT = 0; s.sliding = false; s.crouching = false; s.wallRunning = false; s.mantleT = 0; s.bhopTimer = 0; s.diving = false;   // a hit (or a perfect parry on YOUR slash) cancels any swing / lunge / dive on the spot
   if (s.grappleActive) endGrapple(s);
 }
 
@@ -332,7 +334,8 @@ export function stepPlayer(s, inp, ctx) {
     s.attackT = MELEE.attackTime; s.attackCd = MELEE.cooldown * blade.cdMult; s.attackYaw = Math.atan2(dirX, dirZ);
     if (type === 'slash') {                                   // 3-hit chain: 1 -> 2 -> 3 -> 1 ... inside COMBO_WINDOW; the cooldown after hit 2 is 12 % shorter
       s.comboStep = (s.comboStep % 3) + 1; s.comboResetT = COMBO_WINDOW;
-      if (s.comboStep === 2) s.attackCd *= COMBO_CHAIN_CD;
+      if (s.comboStep === 2) s.attackCd *= COMBO_HIT2_CD;
+      if (s.comboStep === 3 && !dashing && !grappling && !s.wallRunning) s.cleaveHopT = MELEE.attackTime * COMBO_WIND_FRAC;   // the aerial-flip finisher hops on its cleave frame
     }
     s.sfx.push('slash');
     s.slashEvt = { dirX, dirZ, speed: Math.min(pre / SCALE, 2000), type, comboStep: type === 'slash' ? s.comboStep : 0 };   // type 'slam' only announces the dive to the server: the damage comes with 'slam' on touchdown
@@ -341,7 +344,8 @@ export function stepPlayer(s, inp, ctx) {
       const lv = Math.max(m(MELEE.lungeSpeed) * blade.lungeMult, pre);
       let dur = MELEE.lungeDuration;
       if (lockDist >= 0) dur = Math.min(dur, Math.max(0, (lockDist - m(MELEE.standOff)) / lv));   // stop standOff short of the locked target
-      if (dur > STEP * 0.5) { s.lungeT = dur; s.lungeDelay = MELEE.attackTime * 0.52; s.lungeX = dirX; s.lungeZ = dirZ; s.lungeV = lv; s.lungePre = pre; s.lungeTarget = lockT; }
+      const windFrac = type === 'slash' && s.comboStep >= 2 ? COMBO_WIND_FRAC : FIRST_WIND_FRAC;   // chained hits: a short 0.23 windup, hit 1: the full 0.52 (scene.js + server.js mirror it)
+      if (dur > STEP * 0.5) { s.lungeT = dur; s.lungeDelay = MELEE.attackTime * windFrac; s.lungeX = dirX; s.lungeZ = dirZ; s.lungeV = lv; s.lungePre = pre; s.lungeTarget = lockT; }
     }
   }
   if (s.wallRunning || grappling) { s.lungeT = 0; s.lungeDelay = 0; s.lungeTarget = null; }   // catching a wall / a hook mid-lunge: that verb owns the velocity now
@@ -383,6 +387,13 @@ export function stepPlayer(s, inp, ctx) {
   // ---- horizontal
   const sp = runSpeed(s);
   let lungeDone = false;
+  if (s.cleaveHopT > 0) {                                     // Hit 3: a crisp hop on the cleave frame (never lowers an upward speed), so the pod leaps into the front-flip finisher
+    s.cleaveHopT -= STEP;
+    if (s.cleaveHopT <= 0) {
+      s.cleaveHopT = 0;
+      if (!s.wallRunning && !grappling && !s.diving) { s.vy = Math.max(s.vy, HOP3_VY); launched = true; s.coyote = 0; }
+    }
+  }
   if (s.lungeT > 0 && s.lungeDelay > 0 && !dashing) {         // windup pullback: hold off on the lunge burst until the blade sweeps forward
     s.lungeDelay = Math.max(0, s.lungeDelay - STEP);
   }

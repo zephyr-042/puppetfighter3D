@@ -215,7 +215,9 @@ const ARC_HALF = THREE.MathUtils.degToRad(70);                           // 2 x 
 // slash timeline over attackP in 0..1 (attackP = 1 - attackT / MELEE.attackTime): 0 -> p0 = the PULLBACK windup (the telegraph), p0 -> p1 = the whip-and-stop cleave sweep,
 // p1 -> p1 + hold = the heavy follow-through HOLD at -ARC_HALF, then the glide home (done at p = 1). The trail keeps its own fade-out past the end of the sweep.
 // trailMax = the widest the slash ribbon gets (m, mid-arc); trailTail = how much of the arc stays lit behind the blade (longer = a fatter wake).
-const COMBO = { tilt: 0.55, wide: 1.22 };                                  // hit 3 finisher: the sweep plane is tilted 0.55 rad (32 deg) overhead -> low, the ribbon is 1.22x wider
+const COMBO = { tilt: 0.55, wide: 1.22, p0: 0.23 };               // hit 3: plane tilt / ribbon width; p0 = the short windup fraction of chained hits 2 & 3 (hit 1 keeps SLASH.p0)                                  // hit 3 finisher: the sweep plane is tilted 0.55 rad (32 deg) overhead -> low, the ribbon is 1.22x wider
+// windup fraction of a swing (the cleave starts at p0): chained slash hits 2 & 3 skip the long pullback
+export const slashP0 = (type, combo) => (type === 'slash' && combo >= 2 ? COMBO.p0 : SLASH.p0);
 export const SLASH = { p0: 0.52, p1: 0.85, hold: 0.07, trailSegs: 28, trailMax: 1.35, trailMin: 0.06, trailTail: 0.75, trailFade: 0.28 };
 
 // guard stance (Slice M2): the blade hovers across the FRONT of the pod, pointing along pod-local +X; the energy barrier is a curved shield panel in front
@@ -232,6 +234,7 @@ const TITANIUM = 0x343a46;
 const TIP_SPARK_DT = 0.005;                                                 // s between ember sparks shed off the sweeping blade tip (~3x denser than before: a fiery ribbon of embers per slash)
 const TIP_SPARK_MAX = 4;                                                    // most embers one frame may emit (a 16 ms frame needs ~3)
 
+const _apex = new THREE.Vector3();
 const _yawQ = new THREE.Quaternion(), _tiltQ = new THREE.Quaternion(), _recQ = new THREE.Quaternion(), _axis = new THREE.Vector3(), _up = new THREE.Vector3();
 const _f = new THREE.Vector3(), _w = new THREE.Vector3(), _n = new THREE.Vector3(), _m4 = new THREE.Matrix4();
 const _tip = new THREE.Vector3(), _sd = { x: 0, y: 1, z: 0 };
@@ -732,6 +735,7 @@ function createPuppet(scene, cosmetics, fxApi) {
 
   let fx = 0, fy = 0, fz = 0, curH = total, yaw = 0, mode = 'pod', attackP = -1, flashT = 0, flashPow = 1, t = Math.random() * 10;
   let leanX = 0, leanZ = 0, leanTX = 0, leanTZ = 0, spdT = 0, spdS = 0;     // lean (current / target) and horizontal speed in units / s (target / smoothed)
+  let chYaw = 0, chPitch = 0, chLift = 0, flipApex = false;                 // acrobatic choreography (pod yaw spin / forward somersault / lift), eased in update(), applied in applyPose()
   let attackCombo = 1;                           // combo step of the swing (1 right -> left cleave, 2 left -> right backhand, 3 heavy diagonal finisher) / trail geometry radius + width factor
   let attackType = 'slash';                                                   // 'slash' | 'uppercut' | 'slam' (only 'uppercut' animates differently)
   let guardState = 0, guardA = 0, guardC = 0;                                // guard: requested state (0 / 1 / 2), eased 0..1 amount, eased 0..1 'perfect' colour mix
@@ -742,7 +746,7 @@ function createPuppet(scene, cosmetics, fxApi) {
   let sparkAcc = 0, tipOn = false; const tipPrev = new THREE.Vector3();    // ember sparks shed off the sweeping blade tip
   // pod pose = recoil * lean * yaw, pivoting about the FEET: the centre sits curH / 2 up the tilted axis, so the soles stay planted while the top leans into the run / snaps back from a hit
   function applyPose() {
-    _yawQ.setFromAxisAngle(Y_AXIS, yaw);
+    _yawQ.setFromAxisAngle(Y_AXIS, yaw + chYaw);                           // chYaw: the Hit 1 torso twist / the Hit 2 360 degree spin-step
     const a = Math.hypot(leanX, leanZ);
     if (a > 1e-4) {
       _axis.set(leanZ / a, 0, -leanX / a);                                 // up x lean-direction: a positive angle about it tips the top toward +lean
@@ -755,8 +759,9 @@ function createPuppet(scene, cosmetics, fxApi) {
       _tiltQ.premultiply(_recQ);
     }
     pod.quaternion.multiplyQuaternions(_tiltQ, _yawQ);
+    if (chPitch !== 0) { _axis.set(Math.cos(yaw), 0, -Math.sin(yaw)); _recQ.setFromAxisAngle(_axis, chPitch); pod.quaternion.premultiply(_recQ); }   // forward pitch about the pod's own side axis, around the body centre: the lunge tilt / the Hit 3 somersault
     _up.set(0, curH / 2, 0).applyQuaternion(_tiltQ);
-    pod.position.set(fx + _up.x, fy + _up.y, fz + _up.z);
+    pod.position.set(fx + _up.x, fy + _up.y + chLift, fz + _up.z);
   }
   const place = applyPose;
 
@@ -889,23 +894,42 @@ function createPuppet(scene, cosmetics, fxApi) {
     // lean eases toward its target (never snaps)
     const lk = 1 - Math.exp(-JUICE.tiltEase * dt);
     leanX += (leanTX - leanX) * lk; leanZ += (leanTZ - leanZ) * lk;
+    {   // ---- acrobatic pod choreography, driven by the swing progress (the blade timeline below uses the same p0 / p1)
+      const cp = attackP, cType = attackType === 'slash' ? attackCombo : 0, cp0 = slashP0(attackType, attackCombo);
+      let ny = 0, np = 0, nl = 0;
+      if (cp >= 0 && cp < 1 && (attackType === 'slash')) {
+        const wnd = sstep(0, cp0, cp), rcv = sstep(SLASH.p1 + SLASH.hold, 1, cp), env = wnd * (1 - rcv);
+        const sw = Math.max(0, Math.min(1, (cp - cp0) / (SLASH.p1 - cp0))), uu = cp < cp0 ? 0 : cp > SLASH.p1 ? 1 : whip(sw);
+        if (cType === 1) { ny = (-0.38 * (1 - uu) + 0.30 * uu) * env; np = (-0.10 * (1 - uu) + 0.26 * uu) * env; }                 // Hit 1: coil to the right, then a sharp forward lunge tilt + torso twist through the cleave
+        else if (cType === 2) { ny = -2 * Math.PI * sstep(0, 1, sw) * (cp >= cp0 ? 1 : 0); np = 0.14 * uu * env; }                  // Hit 2: a smooth 360 degree spin-step during the backhand sweep (p0 -> p1)
+        else if (cType === 3) {                                                                                                     // Hit 3: a forward somersault (p0 -> 0.92) with a 0.45 m lift, peaking at the apex
+          const fx3 = Math.max(0, Math.min(1, (cp - cp0) / (0.92 - cp0))), fe = sstep(0, 1, fx3);
+          np = 2 * Math.PI * fe; nl = 0.45 * Math.sin(Math.PI * fx3);
+          if (fx3 >= 0.5 && !flipApex && fxApi) { flipApex = true; _apex.set(pod.position.x, pod.position.y + nl * 0.5, pod.position.z); fxApi.spark(_apex, null, 'fire', 20, 'sphere'); fxApi.spark(_apex, null, 0xffe9b0, 8, 'sphere'); }   // dust / ember burst at the top of the flip
+          if (fx3 < 0.5) flipApex = false;
+        }
+      } else flipApex = false;
+      const ck = 1 - Math.exp(-40 * dt);                                    // a light smoothing: no snaps if a swing is cut short by a hit
+      chYaw += (ny - chYaw) * (cType === 2 ? 1 : ck); chPitch += (np - chPitch) * (cType === 3 ? 1 : ck); chLift += (nl - chLift) * ck;
+      if (cp < 0 || cp >= 1) { if (Math.abs(chYaw) < 1e-3) chYaw = 0; if (Math.abs(chPitch) < 1e-3) chPitch = 0; if (Math.abs(chLift) < 1e-3) chLift = 0; }
+    }
     if (mode === 'pod') applyPose();
 
     // blade pose (idle hover, or the slash timeline)
     const bob = Math.sin(t * 2.3 + phase);
-    const p = attackP;
+    const p = attackP, p0 = slashP0(attackType, attackCombo);   // chained hits 2 & 3 skip the long pullback (0.23)
     const combo = attackType === 'slash' ? attackCombo : 1, rev = combo === 2, tiltZ = combo === 3 ? -COMBO.tilt : 0;   // rev: backhand sweep; tiltZ: finisher plane tilt (start high on the right, finish low on the left)
     let upOn = 0, upPhi = 0, rollB = 0, tk = 0;                                       // Uppercut pose blend (0..1) / elevation angle / blade roll
     let th = ARC_HALF, yawB = BLADE.idleYaw + 0.04 * bob, pitchB = BLADE.idlePitch + 0.05 * bob, py = BLADE.pivot[1] + 0.035 * bob, stretch = 1, u = -1, fade = 0, glintK = 0;
     if (p >= 0 && p < 1) {
-      const wind = sstep(0, SLASH.p0, p), rec = sstep(SLASH.p1 + SLASH.hold, 1, p), on = wind * (1 - rec);
-      const x = Math.max(0, Math.min(1, (p - SLASH.p0) / (SLASH.p1 - SLASH.p0)));
-      u = p < SLASH.p0 ? 0 : p > SLASH.p1 ? 1 : whip(x);                   // WHIP-AND-STOP: slow load, violent acceleration through the middle of the arc, a hard stop at -ARC_HALF
+      const wind = sstep(0, p0, p), rec = sstep(SLASH.p1 + SLASH.hold, 1, p), on = wind * (1 - rec);
+      const x = Math.max(0, Math.min(1, (p - p0) / (SLASH.p1 - p0)));
+      u = p < p0 ? 0 : p > SLASH.p1 ? 1 : whip(x);                   // WHIP-AND-STOP: slow load, violent acceleration through the middle of the arc, a hard stop at -ARC_HALF
       // windup (p < p0): COCK the blade back / up (th = ARC_HALF + 0.32 * wind); the cock eases out as the sweep starts, so there is no jump at the hit frame
-      const cock = p < SLASH.p0 ? wind : p <= SLASH.p1 ? 1 - u : 0;
-      glintK = p < SLASH.p0 ? wind : clamp01(1 - (p - SLASH.p0) / 0.1);   // telegraph flash: builds through the pullback, peaks as the cleave starts, gone ~30 ms later
+      const cock = p < p0 ? wind : p <= SLASH.p1 ? 1 - u : 0;
+      glintK = p < p0 ? wind : clamp01(1 - (p - p0) / 0.1);   // telegraph flash: builds through the pullback, peaks as the cleave starts, gone ~30 ms later
       th = (p <= SLASH.p1 ? ARC_HALF - 2 * ARC_HALF * u : -ARC_HALF + 2 * ARC_HALF * rec) + 0.32 * cock;    // sweep right -> left, HOLD (rec = 0), then glide back round the FRONT (never through the pod)
-      if (rev) th = p < SLASH.p0 ? ARC_HALF + (-2 * ARC_HALF - 0.32 * cock) * wind : -ARC_HALF + 2 * ARC_HALF * u - 0.32 * cock;   // BACKHAND: cross the front during the windup, sweep left -> right and END on the idle side (nothing to glide back)
+      if (rev) th = p < p0 ? ARC_HALF + (-2 * ARC_HALF - 0.32 * cock) * wind : -ARC_HALF + 2 * ARC_HALF * u - 0.32 * cock;   // BACKHAND: cross the front during the windup, sweep left -> right and END on the idle side (nothing to glide back)
       rollB = rev ? Math.PI * on : 0;                                     // backhand: the blade rolls 180 degrees so its edge leads the other way
       tk = tiltZ * on;                                                    // finisher: the sweep plane tilts overhead -> low as the windup completes
       if (p > SLASH.p1 && p < SLASH.p1 + SLASH.hold) th -= 0.03 * Math.sin(t * 70) * (1 - (p - SLASH.p1) / SLASH.hold);   // heavy follow-through: a small steel shudder while it holds
@@ -947,7 +971,7 @@ function createPuppet(scene, cosmetics, fxApi) {
     } else glintMesh.visible = false;
 
     // EMBER TIP SPARKS: while the cleave is live (p0 .. p1) shed a dense stream of glowing embers (one every TIP_SPARK_DT = 5 ms) straight off the sweeping blade tip, trailing behind its motion
-    if (fxApi && p >= SLASH.p0 && p <= SLASH.p1) {
+    if (fxApi && p >= p0 && p <= SLASH.p1) {
       bladeRig.updateWorldMatrix(true, false);
       _tip.set(0, 0.05, BLADE_STYLES[cos.blade].len).applyMatrix4(bladeRig.matrixWorld);
       if (tipOn) {
@@ -971,7 +995,7 @@ function createPuppet(scene, cosmetics, fxApi) {
     } else guardMesh.visible = false;
 
     // slash arc: drawn behind the blade (u = how far the blade has swept), fading with distance and after the sweep ends
-    if (u >= 0 && p >= SLASH.p0 && fade > 0.001) {                 // (no arc during the pullback)
+    if (u >= 0 && p >= p0 && fade > 0.001) {                 // (no arc during the pullback)
       trail.visible = true; trail.position.y = BLADE.pivot[1] * k;
       const upper = attackType === 'uppercut';                            // the arc stands up in the YZ plane for an uppercut (sweeps low -> high)
       trail.rotation.z = upper ? Math.PI / 2 : tiltZ; trail.position.x = upper ? UPPER.x : 0;

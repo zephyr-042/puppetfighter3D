@@ -34,9 +34,10 @@ const RESPAWN_DELAY_MS = 1200;                                    // ragdoll tum
 const KO_RESPAWN_MS = MELEE.koRespawnDelay;                       // a KO'd pod tumbles a little longer before its clean spawn
 const SLASH_SLACK_MS = 80;                                        // network jitter allowance on the slash cooldown
 const WINDUP_MS = Math.round(0.52 * MELEE.attackTime * 1000);       // matches SLASH.p0 (0.52) * MELEE.attackTime in scene.js
+const CHAIN_WINDUP_MS = Math.round(0.23 * MELEE.attackTime * 1000);  // chained hits 2 & 3 start from the previous follow-through: the short 0.23 windup (player.js COMBO_WIND_FRAC, scene.js COMBO_P0)
 const SPEED_SLACK = 1.25, SPEED_SLACK_ADD = 60;                   // a claimed slash speed may exceed the speed the server last saw by 25 % + 60 units / s (state packets are 30 Hz)
 const VERT_M = MELEE.vertical * SCALE;
-const COMBO_WINDOW_MS = 1250, COMBO_SLACK_MS = 150, COMBO_CHAIN_CD = 0.78, COMBO_FINISHER = 1.18;   // 3-hit chain (mirrors player.js): chain window, jitter slack, cooldown multiplier after hit 2, finisher damage / knockback
+const COMBO_WINDOW_MS = 1250, COMBO_SLACK_MS = 150, COMBO_HIT2_CD = 0.88, COMBO_FINISHER = 1.18;   // 3-hit chain (mirrors player.js): chain window, jitter slack, cooldown multiplier after hit 2, finisher damage / knockback
 const FLAG_SLACK_MS = 120;                                        // jitter allowance on the client-reported parry / dodge windows (state packets are 30 Hz)
 const STAND_HEIGHT = 1.8;                                         // metres (72 old units)
 const CORS_ORIGINS = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()) : null;   // dev only (vite on another port)
@@ -504,8 +505,8 @@ io.on('connection', (socket) => {
     if (!p.joined || p.dead || p.ragdoll || p.respawnPending || !d || typeof d !== 'object') return;   // KO'd / tumbling / falling pods cannot swing
     const now = Date.now();
     if (now < p.stunUntil) return;                                                  // staggered by a perfect parry
-    const inChain = ((p.chain || 0) % 3 === 1 || (p.chain || 0) % 3 === 2) && now - (p.chainAt || 0) <= COMBO_WINDOW_MS + COMBO_SLACK_MS;   // snappy 0.68x chain tempo after hits 1 & 2, full recovery after hit 3 finisher
-    if (now - p.lastSlash < MELEE.cooldown * p.bladeStats.cdMult * 1000 * (inChain ? COMBO_CHAIN_CD : 1) - SLASH_SLACK_MS) return;   // cooldown gate (client enforces the exact value)
+    const afterHit2 = (p.chain || 0) % 3 === 2 && now - (p.chainAt || 0) <= COMBO_WINDOW_MS + COMBO_SLACK_MS;   // the client's cooldown after chain hit 2 is 12 % shorter
+    if (now - p.lastSlash < MELEE.cooldown * p.bladeStats.cdMult * 1000 * (afterHit2 ? COMBO_HIT2_CD : 1) - SLASH_SLACK_MS) return;   // cooldown gate (client enforces the exact value)
     p.lastSlash = now;
     // contextual move: an uppercut is only believed shortly after the client reported sliding; 'slam' = an Air Dive started (the damage comes with the touchdown 'slam')
     const type = d.type === 'slam' ? 'slam' : d.type === 'uppercut' && now - p.slidingAt < 400 ? 'uppercut' : 'slash';
@@ -529,13 +530,14 @@ io.on('connection', (socket) => {
     // everybody else sees the swing (hit or miss) NOW: pullback + glint, then the sweep. `yaw` = the slash direction.
     socket.to('game').emit('slashFx', { id, yaw: r3(Math.atan2(ax, az)), type, comboStep });
     const data = { dir: { x: ax, z: az }, speed: d.speed };
+    const windup = (type === 'slash' && comboStep >= 2 && p.chain >= 2) ? CHAIN_WINDUP_MS : WINDUP_MS;   // the hit registers when the (shorter, chained) sweep reaches the cleave frame
     setTimeout(() => {                                                              // the blade sweeps forward: judge the hit from the LIVE position
       if (players.get(id) !== p || !p.joined || p.dead || p.ragdoll || p.respawnPending) return;
       const t2 = Date.now();
       if (t2 < p.stunUntil) return;                                                 // perfect-parried / staggered during the windup
       const res = resolveSlash(p, data, joinedPlayers(), type, { reachSlack: 1.0, coneCos: 0.35, comboStep: finisher ? 3 : 1 });
       for (const h of res.hits) strike(p, h.target, h.damage, h.knockVec, type, t2);
-    }, WINDUP_MS);
+    }, windup);
   });
 
   // Air Dive touchdown { x, y, z } (feet): the shockwave. Only valid within 5 s of a 'slash' of type 'slam'. Everybody within MELEE.diveRadius (ground plane) and

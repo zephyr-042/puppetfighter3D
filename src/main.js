@@ -43,7 +43,7 @@ import { createWorld, addPlayerCapsule, stepWorld, feetPos, placePlayer, hasFall
 import { createPlayerState, stepPlayer, endGrapple, torsoPos, applyKnockback } from './physics/player.js';
 import { spawnRagdoll, syncRagdollMeshes, despawnRagdoll, ragdollCenter, ragdollVelocity } from './physics/ragdoll.js';
 import { readInput, clearInput } from './input.js';
-import { createScene, createPreviewRenderer, SLASH } from './render/scene.js';
+import { createScene, createPreviewRenderer, SLASH, slashP0 } from './render/scene.js';
 import { createCameraRig, forwardOf, updateCamera, triggerLandDip } from './render/camera.js';
 
 const SEND_EVERY = 2;               // sim ticks per 'state' packet: 60 Hz / 2 = 30 Hz
@@ -277,7 +277,7 @@ async function boot() {
   const el = { hud: $('hud'), net: $('net'), netWarn: $('netWarn'), toast: $('toast'), resume: $('resume'), xhair: $('crosshair'), lobbyBtn: $('lobbyBtn'),
                sb: $('scoreboard'), sbRows: $('sbRows'), overlay: $('overlay'), name: $('nameInput'),
                play: $('playBtn'), msg: $('overlayMsg'),
-               hpBox: $('hpBox'), hpNum: $('hpNum'), koNum: $('koNum'), hpFill: $('hpFill'), hpGhost: $('hpGhost'), slashFill: $('slashFill'),
+               hpBox: $('hpBox'), hpNum: $('hpNum'), koNum: $('koNum'), hpFill: $('hpFill'), hpGhost: $('hpGhost'), slashFill: $('slashFill'), comboPips: $('comboPips'),
                hit: $('hitmarker'), hurt: $('hurt'), feed: $('killFeed'),
                fxSpeed: $('speedLines'), fxEdge: $('edgeFlash'), floaters: $('floaters'), combo: $('combo'), impact: $('impactFlash') };
   let toastT = 0;
@@ -1052,7 +1052,7 @@ async function boot() {
   }
 
   // ---- HUD ------------------------------------------------------------------------------------------------------------------------
-  let netT = 0, boardT = 0, xhairState = '';
+  let netT = 0, boardT = 0, xhairState = '', pipShown = 0;   // pipShown: the combo pip step currently lit (0 = hidden)
   function renderBoard() {
     const rows = [{ name: myName, color: cos.color, ko: myKo, ping: Math.round(ping), me: true }];
     for (const r of remotes.values()) rows.push({ name: r.name, color: r.color, ko: r.ko, ping: r.ping, me: false });
@@ -1115,6 +1115,10 @@ async function boot() {
       const slashCd = MELEE.cooldown * hs.loadout.blade.cdMult;      // the equipped blade's swing cooldown
       el.slashFill.style.transform = 'scaleX(' + (1 - Math.max(0, Math.min(1, hs.attackCd / slashCd))).toFixed(3) + ')';   // slash cooldown line fills while the blade recharges
     }
+
+    // COMBO PIPS under the reticle (no text): 1 / 2 lit diamonds while the chain window is open, all three molten gold on the finisher
+    const pipStep = joined && hs.comboStep > 0 && hs.comboResetT > 0 ? hs.comboStep : 0;
+    if (pipStep !== pipShown) { pipShown = pipStep; if (pipStep) el.comboPips.dataset.step = String(pipStep); el.comboPips.classList.toggle('on', pipStep > 0); }
 
     // RETICLE = grapple state (no text): cyan ring + dot when ready, dim slate on cooldown, bright pulsing ring while hooked (all in CSS, driven by two classes)
     const xs = !joined ? 'ready' : hs.grappleActive ? 'hooked' : hs.grappleCd > 0 ? 'cd' : 'ready';
@@ -1184,8 +1188,8 @@ async function boot() {
     }
     // swing weight: while YOUR cleave is live (swingP >= SLASH.p0) the camera rolls along the sweep (+-JUICE.swingRoll, a left-pulling roll for the right -> left slash) and nudges forward by
     // JUICE.swingKick; both peak through the cleave and settle through the recovery. Added AFTER updateCamera (which rebuilds position + look every frame, so nothing accumulates).
-    if (!frozen && swingP >= SLASH.p0 && (me.attackType === 'slash' || me.attackType === 'uppercut') && !localRag) {
-      const env = swingP < SLASH.p1 ? sstepN(SLASH.p0, SLASH.p0 + 0.1, swingP) : 1 - sstepN(SLASH.p1, 1, swingP);
+    if (!frozen && swingP >= slashP0(me.attackType, me.comboStep) && (me.attackType === 'slash' || me.attackType === 'uppercut') && !localRag) {
+      const sp0 = slashP0(me.attackType, me.comboStep), env = swingP < SLASH.p1 ? sstepN(sp0, sp0 + 0.1, swingP) : 1 - sstepN(SLASH.p1, 1, swingP);
       const rollDir = me.attackType === 'slash' ? (me.comboStep === 2 ? -1 : me.comboStep === 3 ? 1.35 : 1) : 1;   // hit 1 leans left, hit 2 (backhand) leans right, the hit 3 finisher leans 1.35x deeper
       view.camera.rotateZ(JUICE.swingRoll * env * (me.attackType === 'uppercut' ? 0.5 : 1) * rollDir);
       view.camera.translateZ(-JUICE.swingKick * env);

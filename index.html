@@ -65,6 +65,14 @@
   #crosshair.hooked::after { border-color: rgba(165, 243, 252, .95); animation: xhook .32s ease-in-out infinite alternate; }
   @keyframes xhook { from { transform: scale(.82); opacity: 1; } to { transform: scale(1.35); opacity: .55; } }
 
+  /* COMBO PIPS: three tiny diamonds 22 px under the reticle, shown only while the 3-hit chain window is open. 1 / 2 = that many lit cyan, 3 = all molten gold. No text. */
+  #comboPips { left: 50%; top: calc(50% + 22px); transform: translateX(-50%); display: none; gap: 7px; }
+  #comboPips.on { display: flex; }
+  #comboPips i { width: 6px; height: 6px; transform: rotate(45deg); background: rgba(100, 116, 139, .28); box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); transition: background .08s, box-shadow .08s; }
+  #comboPips[data-step="1"] i:nth-child(-n+1), #comboPips[data-step="2"] i:nth-child(-n+2) { background: var(--cyan); box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 7px rgba(34, 211, 238, .85); }
+  #comboPips[data-step="3"] i { background: #ffc233; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 9px rgba(255, 150, 20, .95), 0 0 16px rgba(255, 90, 10, .55); animation: pippulse .3s ease-in-out infinite alternate; }
+  @keyframes pippulse { from { filter: brightness(1); } to { filter: brightness(1.35); } }
+
   /* small event line */
   #toast { left: 50%; top: 60px; transform: translateX(-50%); white-space: nowrap; text-align: center; color: #e2e8f0; font-size: 12.5px; letter-spacing: 1px;
     border-bottom: 1px solid rgba(255, 170, 0, .6); }
@@ -244,6 +252,7 @@
 <div id="netWarn" class="hud">DISCONNECTED - reconnecting...</div>
 <div id="crosshair" class="hud"></div>
 <div id="hitmarker" class="hud"><i></i><i></i><i></i><i></i></div>
+<div id="comboPips" class="hud"><i></i><i></i><i></i></div>
 <div id="hurt" class="hud"></div>
 <div id="fxOverlay" aria-hidden="true">
   <div id="speedLines"></div>
