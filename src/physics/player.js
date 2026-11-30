@@ -68,7 +68,7 @@ export function endGrapple(s, cd = GRAPPLE.cooldown) {
 // (the server has already applied this body's knockResist).
 // Velocity that points back at the attacker is cancelled first (so running into a slash cannot eat the knockback), then the knockback is added;
 // the vertical part lifts the pod off the floor so ground friction cannot swallow it. Grapple, dash, slide and any lunge are cut, input is ignored for `stun`.
-const COMBO_WINDOW = 1.25, COMBO_CHAIN_CD = 0.78;  // s to chain the next hit / cooldown multiplier after hits 1 & 2 (chaining feels snappier; server.js mirrors both)
+const COMBO_WINDOW = 1.25, COMBO_CHAIN_CD = 0.68;  // s to chain the next hit / cooldown multiplier after hits 1 & 2 (chaining feels snappier; server.js mirrors both)
 const LUNGE_TURN = 5.5;                           // rad / s: how fast a lunge may bend toward its locked target
 
 export function applyKnockback(s, kx, ky, kz, stun = MELEE.hitStun) {
