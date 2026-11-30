@@ -36,6 +36,7 @@ const SLASH_SLACK_MS = 80;                                        // network jit
 const WINDUP_MS = Math.round(0.52 * MELEE.attackTime * 1000);       // matches SLASH.p0 (0.52) * MELEE.attackTime in scene.js
 const SPEED_SLACK = 1.25, SPEED_SLACK_ADD = 60;                   // a claimed slash speed may exceed the speed the server last saw by 25 % + 60 units / s (state packets are 30 Hz)
 const VERT_M = MELEE.vertical * SCALE;
+const COMBO_WINDOW_MS = 1250, COMBO_SLACK_MS = 150, COMBO_HIT2_CD = 0.88, COMBO_FINISHER = 1.18;   // 3-hit chain (mirrors player.js): chain window, jitter slack, cooldown multiplier after hit 2, finisher damage / knockback
 const FLAG_SLACK_MS = 120;                                        // jitter allowance on the client-reported parry / dodge windows (state packets are 30 Hz)
 const STAND_HEIGHT = 1.8;                                         // metres (72 old units)
 const CORS_ORIGINS = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()) : null;   // dev only (vite on another port)
@@ -194,8 +195,9 @@ function resolveSlash(p, data, others, type = 'slash', opts = {}) {
   const claimed = num(data && data.speed, 0, 5000);
   const speed = Math.max(0, Math.min(claimed, hSpeedUnits(p) * SPEED_SLACK + SPEED_SLACK_ADD, MELEE.dmgSpeedMax));
   const t = clamp01((speed - MELEE.dmgSpeedMin) / (MELEE.dmgSpeedMax - MELEE.dmgSpeedMin));
-  const damage = Math.round(lerp(MELEE.baseDmg, MELEE.maxDmg, t) * bl.dmgMult);
-  const knock = lerp(MELEE.baseKnock, MELEE.maxKnock, t) * SCALE * bl.knockMult;
+  const fin = type === 'slash' && opts.comboStep === 3 ? COMBO_FINISHER : 1;   // the 3rd chained hit (Heavy Diagonal Finisher) hits 18 % harder and launches 18 % further
+  const damage = Math.round(lerp(MELEE.baseDmg, MELEE.maxDmg, t) * bl.dmgMult * fin);
+  const knock = lerp(MELEE.baseKnock, MELEE.maxKnock, t) * SCALE * bl.knockMult * fin;
   const knockVec = { x: r3(dx * knock), y: r3(type === 'uppercut' ? MELEE.uppercutUp * SCALE : knock * MELEE.knockUp), z: r3(dz * knock) };
   const reachM = MELEE.reach * bl.reachMult * SCALE;
 
@@ -502,7 +504,8 @@ io.on('connection', (socket) => {
     if (!p.joined || p.dead || p.ragdoll || p.respawnPending || !d || typeof d !== 'object') return;   // KO'd / tumbling / falling pods cannot swing
     const now = Date.now();
     if (now < p.stunUntil) return;                                                  // staggered by a perfect parry
-    if (now - p.lastSlash < MELEE.cooldown * p.bladeStats.cdMult * 1000 - SLASH_SLACK_MS) return;   // cooldown gate (client enforces the exact value)
+    const afterHit2 = (p.chain || 0) % 3 === 2 && now - (p.chainAt || 0) <= COMBO_WINDOW_MS + COMBO_SLACK_MS;   // the client's cooldown after chain hit 2 is 12 % shorter
+    if (now - p.lastSlash < MELEE.cooldown * p.bladeStats.cdMult * 1000 * (afterHit2 ? COMBO_HIT2_CD : 1) - SLASH_SLACK_MS) return;   // cooldown gate (client enforces the exact value)
     p.lastSlash = now;
     // contextual move: an uppercut is only believed shortly after the client reported sliding; 'slam' = an Air Dive started (the damage comes with the touchdown 'slam')
     const type = d.type === 'slam' ? 'slam' : d.type === 'uppercut' && now - p.slidingAt < 400 ? 'uppercut' : 'slash';
@@ -511,18 +514,26 @@ io.on('connection', (socket) => {
       socket.to('game').emit('slashFx', { id, yaw: r3(Math.atan2(num(d.dir && d.dir.x, 0, 10), num(d.dir && d.dir.z, 1, 10))), type });
       return;
     }
+    // 3-hit chain: the client says which hit this is (animation); the server keeps its OWN chain count (consecutive normal slashes inside the window) and only
+    // pays the finisher bonus when both agree on a 3rd hit, so a spoofed comboStep cannot give a bonus on the first swing
+    const comboStep = [1, 2, 3].includes(d.comboStep) ? d.comboStep : 1;
+    let finisher = false;
+    if (type === 'slash') {
+      p.chain = now - (p.chainAt || 0) <= COMBO_WINDOW_MS + COMBO_SLACK_MS ? (p.chain || 0) + 1 : 1; p.chainAt = now;
+      finisher = comboStep === 3 && p.chain % 3 === 0;
+    }
     // aim (same fallback as resolveSlash): the horizontal direction the swing was requested along
     const dr = d.dir && typeof d.dir === 'object' ? d.dir : {};
     let ax = num(dr.x, 0, 10), az = num(dr.z, 0, 10);
     if (Math.hypot(ax, az) < 1e-3) { ax = Math.sin(p.yaw); az = Math.cos(p.yaw); }
     // everybody else sees the swing (hit or miss) NOW: pullback + glint, then the sweep. `yaw` = the slash direction.
-    socket.to('game').emit('slashFx', { id, yaw: r3(Math.atan2(ax, az)), type });
+    socket.to('game').emit('slashFx', { id, yaw: r3(Math.atan2(ax, az)), type, comboStep });
     const data = { dir: { x: ax, z: az }, speed: d.speed };
     setTimeout(() => {                                                              // the blade sweeps forward: judge the hit from the LIVE position
       if (players.get(id) !== p || !p.joined || p.dead || p.ragdoll || p.respawnPending) return;
       const t2 = Date.now();
       if (t2 < p.stunUntil) return;                                                 // perfect-parried / staggered during the windup
-      const res = resolveSlash(p, data, joinedPlayers(), type, { reachSlack: 1.0, coneCos: 0.35 });
+      const res = resolveSlash(p, data, joinedPlayers(), type, { reachSlack: 1.0, coneCos: 0.35, comboStep: finisher ? 3 : 1 });
       for (const h of res.hits) strike(p, h.target, h.damage, h.knockVec, type, t2);
     }, WINDUP_MS);
   });

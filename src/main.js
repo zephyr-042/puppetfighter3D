@@ -450,7 +450,7 @@ async function boot() {
       tgt: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, height: p.height || m(PUPPET.height) },
       vel: { x: 0, y: 0, z: 0 }, grappleActive: false, anchor: null, ragdoll: false, rag: null,
       torso: { x: 0, y: 0, z: 0 }, tp: { x: 0, y: 0, z: 0 },
-      hp: p.hp === undefined ? MELEE.maxHp : p.hp, dead: !!p.dead, attackT: 0, attackYaw: 0, attackType: 'slash', guard: 0,        // attackT / attackYaw: their slash swing ('slashFx')
+      hp: p.hp === undefined ? MELEE.maxHp : p.hp, dead: !!p.dead, attackT: 0, attackYaw: 0, attackType: 'slash', attackCombo: 1, guard: 0,        // attackT / attackYaw: their slash swing ('slashFx')
     };
     r.puppet.setMode('pod'); r.puppet.setAttack(-1); r.puppet.setGuard(0);
     remotes.set(p.id, r);
@@ -525,7 +525,7 @@ async function boot() {
       pu.setFeet(c.x, c.y, c.z); pu.setHeight(c.height);
       if (r.attackT > 0) c.yaw += angDiff(c.yaw, r.attackYaw) * (1 - Math.exp(-40 * dt));       // face the slash direction while the blade sweeps
       pu.setYaw(c.yaw);
-      pu.setAttack(r.attackT > 0 ? Math.min(0.999, 1 - r.attackT / MELEE.attackTime) : -1, r.attackType);
+      pu.setAttack(r.attackT > 0 ? Math.min(0.999, 1 - r.attackT / MELEE.attackTime) : -1, r.attackType, r.attackCombo);
       pu.setGuard(r.guard);
       pu.setSpeed(Math.hypot(r.vel.x, r.vel.z) / SCALE);                // their blade glows with THEIR speed: you can read a fully charged (75 damage) opponent
       const L = leanTarget(r.vel.x, r.vel.z, r.dashing); pu.setLean(L.x, L.z);
@@ -631,10 +631,10 @@ async function boot() {
     while (el.feed.children.length > 5) el.feed.lastChild.remove();
     setTimeout(() => row.remove(), 5600);
   }
-  socket.on('slashFx', ({ id, yaw, type }) => {                   // somebody else swung (hit or miss): blade sweep + whoosh
+  socket.on('slashFx', ({ id, yaw, type, comboStep }) => {                   // somebody else swung (hit or miss): blade sweep + whoosh
     const r = remotes.get(id);
     if (!joined || !r || r.rag) return;
-    r.attackT = MELEE.attackTime; r.attackYaw = yaw; r.attackType = type || 'slash';
+    r.attackT = MELEE.attackTime; r.attackYaw = yaw; r.attackType = type || 'slash'; r.attackCombo = [1, 2, 3].includes(comboStep) ? comboStep : 1;
     playSwing(r.attackType, soundVol(r.cur) * 0.8, r.blade);
   });
   socket.on('hit', ({ attackerId, targetId, damage, knockVec, kill, hp }) => {
@@ -680,12 +680,12 @@ async function boot() {
     audio.play(perfect ? 'clang' : 'block', vol);
     if (point) {                                                     // clash visuals at the exact contact point
       const pt = { x: point.x, y: point.y + 0.35, z: point.z };      // lifted 0.35 m so the X flare clears the shoulders
-      if (perfect) {                                                 // PERFECT parry: pure molten orange-red forged-steel spark shower + crossed blades (X)
-        view.spawnSparks(pt, null, 'fire', 95, 'sphere');
-        view.spawnClashWave(pt, 0xff9a1f, 1.9, 'clash');
-      } else {                                                       // guard block: smaller molten orange-red spark spray + smaller X
-        view.spawnSparks(pt, null, 'fire', 45, 'sphere');
-        view.spawnClashWave(pt, 0xff6a12, 1.0, 'clash');
+      if (perfect) {                                                 // PERFECT parry: a 360 degree explosion: 110 fiery streaks + 25 cyan / gold accents, crossed blades (X) and a star glint
+        view.spawnSparks(pt, null, 'fire', 110, 'sphere'); view.spawnSparks(pt, null, 0x00f5d4, 13, 'sphere'); view.spawnSparks(pt, null, 0xffd24a, 12, 'sphere');
+        view.spawnClashWave(pt, 0xffb824, 1.9, 'clash');
+      } else {                                                       // guard block: 55 fiery streaks + 12 blue accents and a smaller X
+        view.spawnSparks(pt, null, 'fire', 55, 'sphere'); view.spawnSparks(pt, null, 0x4d8dff, 12, 'sphere');
+        view.spawnClashWave(pt, 0xff7b14, 1.0, 'clash');
       }
     }
     if (!perfect) { if (meDef) toast('BLOCKED', 0.7); return; }
@@ -1020,7 +1020,7 @@ async function boot() {
     if (instantNet) sendState();
     if (me.slashEvt) {                                      // the swing started: ask the server to judge it (it owns cooldown, cone, reach, damage)
       const e = me.slashEvt; me.slashEvt = null;
-      if (socket.connected) socket.emit('slash', { dir: { x: r3(e.dirX), z: r3(e.dirZ) }, speed: Math.round(e.speed), type: e.type });
+      if (socket.connected) socket.emit('slash', { dir: { x: r3(e.dirX), z: r3(e.dirZ) }, speed: Math.round(e.speed), type: e.type, comboStep: e.comboStep });
     }
     if (me.slamLanded) {                                    // Air Dive touched down: the server judges the shockwave at this point (feet)
       me.slamLanded = false;
@@ -1155,7 +1155,7 @@ async function boot() {
         localYaw += angDiff(localYaw, swinging ? me.attackYaw : me.facing) * (1 - Math.exp(-(swinging ? 40 : 14) * dt));
         localPuppet.setYaw(localYaw);
         if (swinging) swingP = Math.min(0.999, (MELEE.attackTime - me.attackT + acc) / MELEE.attackTime);
-        localPuppet.setAttack(swinging ? swingP : -1, me.attackType);
+        localPuppet.setAttack(swinging ? swingP : -1, me.attackType, me.comboStep || 1);
         localPuppet.setGuard(me.parryT > 0 ? (me.parryElapsed <= PARRY.perfectWindow ? 2 : 1) : 0);
         localPuppet.setSpeed(Math.hypot(me.vx, me.vz) / SCALE);            // blade charge glow + speed trail follow your horizontal speed
         const L = me.dodgeT > 0 ? leanTarget(me.dashX, me.dashZ, true) : leanTarget(me.vx, me.vz, false);   // lean into the run, fully into a dodge
@@ -1186,7 +1186,8 @@ async function boot() {
     // JUICE.swingKick; both peak through the cleave and settle through the recovery. Added AFTER updateCamera (which rebuilds position + look every frame, so nothing accumulates).
     if (!frozen && swingP >= SLASH.p0 && (me.attackType === 'slash' || me.attackType === 'uppercut') && !localRag) {
       const env = swingP < SLASH.p1 ? sstepN(SLASH.p0, SLASH.p0 + 0.1, swingP) : 1 - sstepN(SLASH.p1, 1, swingP);
-      view.camera.rotateZ(JUICE.swingRoll * env * (me.attackType === 'uppercut' ? 0.5 : 1));
+      const rollDir = me.attackType === 'slash' ? (me.comboStep === 2 ? -1 : me.comboStep === 3 ? 1.35 : 1) : 1;   // hit 1 leans left, hit 2 (backhand) leans right, the hit 3 finisher leans 1.35x deeper
+      view.camera.rotateZ(JUICE.swingRoll * env * (me.attackType === 'uppercut' ? 0.5 : 1) * rollDir);
       view.camera.translateZ(-JUICE.swingKick * env);
     }
     // camera shake: a decaying random jolt added AFTER updateCamera

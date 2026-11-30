@@ -215,6 +215,7 @@ const ARC_HALF = THREE.MathUtils.degToRad(70);                           // 2 x 
 // slash timeline over attackP in 0..1 (attackP = 1 - attackT / MELEE.attackTime): 0 -> p0 = the PULLBACK windup (the telegraph), p0 -> p1 = the whip-and-stop cleave sweep,
 // p1 -> p1 + hold = the heavy follow-through HOLD at -ARC_HALF, then the glide home (done at p = 1). The trail keeps its own fade-out past the end of the sweep.
 // trailMax = the widest the slash ribbon gets (m, mid-arc); trailTail = how much of the arc stays lit behind the blade (longer = a fatter wake).
+const COMBO = { tilt: 0.55, wide: 1.22 };                                  // hit 3 finisher: the sweep plane is tilted 0.55 rad (32 deg) overhead -> low, the ribbon is 1.22x wider
 export const SLASH = { p0: 0.52, p1: 0.85, hold: 0.07, trailSegs: 28, trailMax: 1.35, trailMin: 0.06, trailTail: 0.75, trailFade: 0.28 };
 
 // guard stance (Slice M2): the blade hovers across the FRONT of the pod, pointing along pod-local +X; the energy barrier is a curved shield panel in front
@@ -596,18 +597,23 @@ function getWings() {
 // The vertex colours hold the tones (pushed past 1.0 for the hot edge so the additive blend burns white); the per-vertex ALPHA is rewritten by update() while a swing runs, so the arc is
 // "drawn" behind the blade and fades out. `out` = outer radius (hilt orbit + blade length). Additive blending (set on the material) makes the white edge burn through on the dark roof.
 const TRAIL_V = 5;
+// ribbon vertex positions for outer radius `out`; wf = width factor (the hit 3 finisher draws a 1.22x wider ribbon). Safe to call again any time (rewrites the position attribute in place).
+function fillTrailPos(pos, out, wf) {
+  const n = SLASH.trailSegs, V = TRAIL_V, off = [0, 0.07, 0.28, 0.58, 1];
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, th = ARC_HALF - 2 * ARC_HALF * u;                    // u = 0 right end of the arc, u = 1 left end (a right -> left sweep runs u 0 -> 1)
+    const w = (SLASH.trailMin + (SLASH.trailMax - SLASH.trailMin) * Math.pow(Math.sin(Math.PI * u), 0.8)) * wf;
+    const sx = -Math.sin(th), sz = Math.cos(th);
+    for (let k = 0; k < V; k++) pos.set([sx * (out - w * off[k]), 0, sz * (out - w * off[k])], (i * V + k) * 3);
+  }
+}
 function makeTrail(hotCol, bodyCol, amberCol, tailCol, out) {
   const n = SLASH.trailSegs, V = TRAIL_V, pos = new Float32Array((n + 1) * V * 3), col = new Float32Array((n + 1) * V * 4), idx = [];
-  const tones = [hotCol, hotCol, bodyCol, amberCol, tailCol], off = [0, 0.07, 0.28, 0.58, 1], gain = [1.5, 1.3, 1, 1, 1];
+  const tones = [hotCol, hotCol, bodyCol, amberCol, tailCol], gain = [1.5, 1.3, 1, 1, 1];
+  fillTrailPos(pos, out, 1);
   for (let i = 0; i <= n; i++) {
-    const u = i / n, th = ARC_HALF - 2 * ARC_HALF * u;                    // u = 0 right end of the arc, u = 1 left end (the blade sweeps right -> left)
-    const w = SLASH.trailMin + (SLASH.trailMax - SLASH.trailMin) * Math.pow(Math.sin(Math.PI * u), 0.8);
-    const sx = -Math.sin(th), sz = Math.cos(th);
-    for (let k = 0; k < V; k++) {
-      const r = out - w * off[k], c = tones[k], g = gain[k];
-      pos.set([sx * r, 0, sz * r], (i * V + k) * 3);
-      col.set([c.r * g, c.g * g, c.b * g, 0], (i * V + k) * 4);
-    }
+    const u = i / n;
+    for (let k = 0; k < V; k++) { const c = tones[k], g = gain[k]; col.set([c.r * g, c.g * g, c.b * g, 0], (i * V + k) * 4); }
     if (i < n) for (let k = 0; k < V - 1; k++) { const a = i * V + k, b = a + V; idx.push(a, a + 1, b, a + 1, b + 1, b); }
   }
   const g = new THREE.BufferGeometry();
@@ -624,7 +630,7 @@ function makeTrail(hotCol, bodyCol, amberCol, tailCol, out) {
 //   setMode('pod' | 'ragdoll' | 'hidden')                              - 'ragdoll': ragdoll.js drives `pod` (syncRagdollMeshes(rag, puppet.pod, out)); setFeet / setYaw are then not called
 //   setGuard(0 | 1 | 2)  parry guard: 0 = down, 1 = regular block (soft blue barrier), 2 = PERFECT parry window (bright cyan); the blade snaps horizontally in front of the pod
 //   flashHit(color, kx?, kz?)  0.09 s hull pulse when struck / parried (white by default, crimson for heavy hits) + a 120 ms knockback RECOIL: the pod snaps back along (kx, kz) (world dir), or backwards if omitted
-//   setAttack(p, type)  p in 0..1 = swing progress (1 - attackT / MELEE.attackTime), -1 = no swing; type 'uppercut' = the vertical, rolled low -> high sweep (Slice M3), anything else the horizontal slash;   flash(power)  hit flash;   update(dt)  called by view.update(dt)
+//   setAttack(p, type, comboStep)  comboStep 1 | 2 | 3 = which hit of the sword chain ('slash' only): 1 right -> left cleave, 2 left -> right backhand (blade rolled 180, ribbon drawn the other way), 3 heavy diagonal finisher (tilted 0.55 rad, 1.22x ribbon);  p in 0..1 = swing progress (1 - attackT / MELEE.attackTime), -1 = no swing; type 'uppercut' = the vertical, rolled low -> high sweep (Slice M3), anything else the horizontal slash;   flash(power)  hit flash;   update(dt)  called by view.update(dt)
 // `fxApi` (optional, createScene passes it): { spark(pos, dir, color, count, mode) } so the live cleave can shed ember sparks off the blade tip. The lobby preview passes none.
 // telegraph GLINT: three crossed 4-point stars (one mesh, readable from any angle), additive, drawn on top
 let glintGeo = null;
@@ -719,12 +725,14 @@ function createPuppet(scene, cosmetics, fxApi) {
 
   const trail = new THREE.Mesh(makeTrail(WHITE, WHITE, WHITE, WHITE, ORBIT_R + BLADE_STYLES.katana.len), trailMat);
   let trailCol = trail.geometry.getAttribute('color');
+  let trailOut = ORBIT_R + BLADE_STYLES.katana.len, trailWf = 1;                  // trail geometry outer radius + current width factor (the finisher ribbon is wider)
   trail.visible = false; trail.frustumCulled = false; trail.renderOrder = 2;
   mount.add(trail);
   scene.add(pod);
 
   let fx = 0, fy = 0, fz = 0, curH = total, yaw = 0, mode = 'pod', attackP = -1, flashT = 0, flashPow = 1, t = Math.random() * 10;
   let leanX = 0, leanZ = 0, leanTX = 0, leanTZ = 0, spdT = 0, spdS = 0;     // lean (current / target) and horizontal speed in units / s (target / smoothed)
+  let attackCombo = 1;                           // combo step of the swing (1 right -> left cleave, 2 left -> right backhand, 3 heavy diagonal finisher) / trail geometry radius + width factor
   let attackType = 'slash';                                                   // 'slash' | 'uppercut' | 'slam' (only 'uppercut' animates differently)
   let guardState = 0, guardA = 0, guardC = 0;                                // guard: requested state (0 / 1 / 2), eased 0..1 amount, eased 0..1 'perfect' colour mix
   let cos = cos0, trailType = cos0.trail, chestF = bp0.chestF, visorF = bp0.visorF, nozzles = bp0.nozzles, flareData = null;
@@ -797,7 +805,8 @@ function createPuppet(scene, cosmetics, fxApi) {
     const arcBody = glow.clone().lerp(WHITE, isDark ? 0.7 : 0.1);            // saturated glow body (a dark glow falls back to near white so the arc never vanishes)
     const arcAmber = arcBody.clone().lerp(AMBER, 0.62);                      // molten amber band
     const arcTail = arcAmber.clone().lerp(CRIMSON, 0.7);                     // crimson wake at the inner edge
-    trail.geometry = makeTrail(arcHot, arcBody, arcAmber, arcTail, ORBIT_R + BLADE_STYLES[cos.blade].len);
+    trailOut = ORBIT_R + BLADE_STYLES[cos.blade].len; trailWf = 1;
+    trail.geometry = makeTrail(arcHot, arcBody, arcAmber, arcTail, trailOut);
     trailCol = trail.geometry.getAttribute('color');
     trailType = cos.trail;
     setHeight(curH);
@@ -885,7 +894,8 @@ function createPuppet(scene, cosmetics, fxApi) {
     // blade pose (idle hover, or the slash timeline)
     const bob = Math.sin(t * 2.3 + phase);
     const p = attackP;
-    let upOn = 0, upPhi = 0, rollB = 0;                                       // Uppercut pose blend (0..1) / elevation angle / blade roll
+    const combo = attackType === 'slash' ? attackCombo : 1, rev = combo === 2, tiltZ = combo === 3 ? -COMBO.tilt : 0;   // rev: backhand sweep; tiltZ: finisher plane tilt (start high on the right, finish low on the left)
+    let upOn = 0, upPhi = 0, rollB = 0, tk = 0;                                       // Uppercut pose blend (0..1) / elevation angle / blade roll
     let th = ARC_HALF, yawB = BLADE.idleYaw + 0.04 * bob, pitchB = BLADE.idlePitch + 0.05 * bob, py = BLADE.pivot[1] + 0.035 * bob, stretch = 1, u = -1, fade = 0, glintK = 0;
     if (p >= 0 && p < 1) {
       const wind = sstep(0, SLASH.p0, p), rec = sstep(SLASH.p1 + SLASH.hold, 1, p), on = wind * (1 - rec);
@@ -895,6 +905,9 @@ function createPuppet(scene, cosmetics, fxApi) {
       const cock = p < SLASH.p0 ? wind : p <= SLASH.p1 ? 1 - u : 0;
       glintK = p < SLASH.p0 ? wind : clamp01(1 - (p - SLASH.p0) / 0.1);   // telegraph flash: builds through the pullback, peaks as the cleave starts, gone ~30 ms later
       th = (p <= SLASH.p1 ? ARC_HALF - 2 * ARC_HALF * u : -ARC_HALF + 2 * ARC_HALF * rec) + 0.32 * cock;    // sweep right -> left, HOLD (rec = 0), then glide back round the FRONT (never through the pod)
+      if (rev) th = p < SLASH.p0 ? ARC_HALF + (-2 * ARC_HALF - 0.32 * cock) * wind : -ARC_HALF + 2 * ARC_HALF * u - 0.32 * cock;   // BACKHAND: cross the front during the windup, sweep left -> right and END on the idle side (nothing to glide back)
+      rollB = rev ? Math.PI * on : 0;                                     // backhand: the blade rolls 180 degrees so its edge leads the other way
+      tk = tiltZ * on;                                                    // finisher: the sweep plane tilts overhead -> low as the windup completes
       if (p > SLASH.p1 && p < SLASH.p1 + SLASH.hold) th -= 0.03 * Math.sin(t * 70) * (1 - (p - SLASH.p1) / SLASH.hold);   // heavy follow-through: a small steel shudder while it holds
       yawB = yawB + (-th - yawB) * on;                                    // blade points radially outward while slashing
       pitchB = pitchB * (1 - on) - 0.25 * cock;
@@ -907,6 +920,7 @@ function createPuppet(scene, cosmetics, fxApi) {
       }
     }
     let bx = -Math.sin(th) * ORBIT_R, bz = Math.cos(th) * ORBIT_R;
+    if (tk !== 0) { py += bx * Math.sin(tk); bx *= Math.cos(tk); pitchB += Math.sin(th) * Math.sin(tk); }   // tilted plane: the right end rides high, the left end low; the blade follows the plane
     if (upOn > 0) {                                                           // Uppercut: the hilt orbits a vertical circle in front of the right shoulder, blade radial and rolled 90 degrees
       const ux = UPPER.x, uy = BLADE.pivot[1] + Math.sin(upPhi) * ORBIT_R, uz = Math.cos(upPhi) * ORBIT_R;
       bx += (ux - bx) * upOn; bz += (uz - bz) * upOn; py += (uy - py) * upOn;
@@ -960,10 +974,13 @@ function createPuppet(scene, cosmetics, fxApi) {
     if (u >= 0 && p >= SLASH.p0 && fade > 0.001) {                 // (no arc during the pullback)
       trail.visible = true; trail.position.y = BLADE.pivot[1] * k;
       const upper = attackType === 'uppercut';                            // the arc stands up in the YZ plane for an uppercut (sweeps low -> high)
-      trail.rotation.z = upper ? Math.PI / 2 : 0; trail.position.x = upper ? UPPER.x : 0;
+      trail.rotation.z = upper ? Math.PI / 2 : tiltZ; trail.position.x = upper ? UPPER.x : 0;
+      const wf = !upper && combo === 3 ? COMBO.wide : 1;                  // the finisher ribbon is 1.22x wider
+      if (wf !== trailWf) { trailWf = wf; fillTrailPos(trail.geometry.getAttribute('position').array, trailOut, wf); trail.geometry.getAttribute('position').needsUpdate = true; }
+      const uT = rev ? 1 - u : u;                                         // backhand: the blade runs ribbon index 1 -> 0, so the wake is drawn on the higher indices
       const a = trailCol.array, n = SLASH.trailSegs, V4 = TRAIL_V * 4;
       for (let i = 0; i <= n; i++) {
-        const ui = i / n, age = u - ui;
+        const ui = i / n, age = rev && !upper ? ui - uT : uT - ui;
         let al = 0;
         if (age >= 0) al = Math.pow(Math.max(0, 1 - age / (SLASH.trailTail + 0.3 * fast)), 1.3) * fade;   // a fast slash drags a longer arc
         const o = i * V4;                                                 // 5 vertices x 4 floats: [edge, edge, body, amber, crimson] alpha at +3
@@ -987,7 +1004,7 @@ function createPuppet(scene, cosmetics, fxApi) {
       leanTX = x * s; leanTZ = z * s;
     },
     setMode,
-    setAttack(v, type) { attackP = v; if (type) attackType = type; },
+    setAttack(v, type, comboStep = 1) { attackP = v; if (type) attackType = type; attackCombo = comboStep || 1; },
     setGuard(v) { guardState = v | 0; },
     flash(power = 1) { flashT = FLASH_TIME; flashPow = power; },
     flashHit(color, kx, kz) {                                            // struck / parried: brief white (or crimson) hull pulse + a 120 ms recoil snap along (kx, kz), or backwards
@@ -1445,7 +1462,7 @@ export function createScene() {
   // mode 'cone' = a spray around `dir` (knockback direction), 'sphere' = a 360 degree burst, 'ground' = a radial spray along the floor (dive-slam touchdown),
   // 'ember' = slow, tiny, long-lived embers shed off the sweeping blade tip (trail behind `dir`).
   const SPARK_N = 512, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
-  const sparkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.022, 0.022, 0.72),
+  const sparkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.048, 0.048, 0.85),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }), SPARK_N);
   sparkMesh.frustumCulled = false; sparkMesh.castShadow = false; sparkMesh.receiveShadow = false; sparkMesh.renderOrder = 5;
   const sPos = new Float32Array(SPARK_N * 3), sVel = new Float32Array(SPARK_N * 3), sCol = new Float32Array(SPARK_N * 3), sLife = new Float32Array(SPARK_N), sMax = new Float32Array(SPARK_N);
@@ -1491,7 +1508,7 @@ export function createScene() {
       if (sLife[i] <= 0) { sMax[i] = 0; sM.compose(sP.set(0, -999, 0), sQ.identity(), ZERO_S); sparkMesh.setMatrixAt(i, sM); sparkMesh.setColorAt(i, sC.setRGB(0, 0, 0)); continue; }
       live++;
       const i3 = i * 3;
-      sVel[i3] *= drag; sVel[i3 + 1] = sVel[i3 + 1] * drag - 15 * dt; sVel[i3 + 2] *= drag;
+      sVel[i3] *= drag; sVel[i3 + 1] = sVel[i3 + 1] * drag - 9 * dt; sVel[i3 + 2] *= drag;
       sPos[i3] += sVel[i3] * dt; sPos[i3 + 1] += sVel[i3 + 1] * dt; sPos[i3 + 2] += sVel[i3 + 2] * dt;
       if (sPos[i3 + 1] < 0.01) { sPos[i3 + 1] = 0.01; sVel[i3 + 1] = Math.abs(sVel[i3 + 1]) * 0.45; }   // lively floor bounce
       const f = sLife[i] / sMax[i], spd = Math.hypot(sVel[i3], sVel[i3 + 1], sVel[i3 + 2]);
@@ -1499,7 +1516,7 @@ export function createScene() {
       sS.set(0.35 + 0.65 * f, 0.35 + 0.65 * f, Math.min(1.8, 0.25 + spd * 0.08) * (0.4 + 0.6 * f));
       sM.compose(sP.set(sPos[i3], sPos[i3 + 1], sPos[i3 + 2]), sQ, sS);
       sparkMesh.setMatrixAt(i, sM);
-      const g = Math.pow(f, 0.6) * 1.42;                               // HDR additive burn: the streaks glow far above 1.0 (un-tonemapped) and cool down through orange / red as they fade
+      const g = Math.pow(f, 0.6) * 1.85;                               // HDR additive burn: the streaks glow far above 1.0 (un-tonemapped) and cool down through orange / red as they fade
       sparkMesh.setColorAt(i, sC.setRGB(sCol[i3] * g, sCol[i3 + 1] * g, sCol[i3 + 2] * g));
     }
     sparksLive = live;

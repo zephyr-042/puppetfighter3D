@@ -43,6 +43,9 @@ export function createPlayerState(cosmetics) {
            diveStartY: 0,      // metres: feet height when the dive started
            dropHeight: 0,      // metres fallen during the last dive, set on touchdown together with slamLanded (the server derives the same number itself)
            slamLanded: false,  // set on the tick the dive touches down; main.js emits 'slam' to the server and clears it
+           comboStep: 0,       // 3-hit sword chain: 0 = idle, 1 = right -> left cleave, 2 = left -> right backhand, 3 = heavy diagonal finisher (set when a normal slash starts, reset after comboResetT)
+           comboResetT: 0,     // s left to chain the next hit (COMBO_WINDOW after each slash); at 0 the chain restarts at hit 1
+           lungeTarget: null,  // the opponent (live feet position {x, z}) the current magnetic lunge locked onto: the burst steers softly toward it (LUNGE_TURN)
            attackT: 0, attackCd: 0, attackYaw: 0,                  // melee: s left of the blade swing (MELEE.attackTime), cooldown (MELEE.cooldown x blade.cdMult), yaw the pod faces during the swing
            lungeT: 0, lungeDelay: 0, lungeX: 0, lungeZ: 1, lungeV: 0, lungePre: 0, // magnetic lunge: s left, windup delay, direction, lunge speed (m / s), momentum handed back afterwards (m / s)
            stunT: 0,           // s left of hit-stun (set by applyKnockback): input ignored, knockback plays out
@@ -65,6 +68,9 @@ export function endGrapple(s, cd = GRAPPLE.cooldown) {
 // (the server has already applied this body's knockResist).
 // Velocity that points back at the attacker is cancelled first (so running into a slash cannot eat the knockback), then the knockback is added;
 // the vertical part lifts the pod off the floor so ground friction cannot swallow it. Grapple, dash, slide and any lunge are cut, input is ignored for `stun`.
+const COMBO_WINDOW = 1.25, COMBO_HIT2_CD = 0.88;   // s to chain the next hit / cooldown multiplier after hit 2 (chaining feels snappier; server.js mirrors both)
+const LUNGE_TURN = 5.5;                           // rad / s: how fast a lunge may bend toward its locked target
+
 export function applyKnockback(s, kx, ky, kz, stun = MELEE.hitStun) {
   const h = Math.hypot(kx, kz);
   if (h > 1e-6) {
@@ -74,7 +80,7 @@ export function applyKnockback(s, kx, ky, kz, stun = MELEE.hitStun) {
   s.vx += kx; s.vz += kz;
   s.vy = Math.max(s.vy, 0) + ky;
   s.stunT = Math.max(s.stunT, stun);
-  s.lungeT = 0; s.lungeDelay = 0; s.attackT = 0; s.dashT = 0; s.sliding = false; s.crouching = false; s.wallRunning = false; s.mantleT = 0; s.bhopTimer = 0; s.diving = false;   // a hit (or a perfect parry on YOUR slash) cancels any swing / lunge / dive on the spot
+  s.lungeT = 0; s.lungeDelay = 0; s.lungeTarget = null; s.attackT = 0; s.dashT = 0; s.sliding = false; s.crouching = false; s.wallRunning = false; s.mantleT = 0; s.bhopTimer = 0; s.diving = false;   // a hit (or a perfect parry on YOUR slash) cancels any swing / lunge / dive on the spot
   if (s.grappleActive) endGrapple(s);
 }
 
@@ -152,6 +158,7 @@ export function stepPlayer(s, inp, ctx) {
   if (s.dodgeT > 0) s.dodgeT = Math.max(0, s.dodgeT - STEP);
   if (s.slideBoostCd > 0) s.slideBoostCd = Math.max(0, s.slideBoostCd - STEP);
   if (s.attackCd > 0) s.attackCd = Math.max(0, s.attackCd - STEP);
+  if (s.comboResetT > 0) { s.comboResetT = Math.max(0, s.comboResetT - STEP); if (s.comboResetT <= 0) s.comboStep = 0; }   // the chain window ran out
   if (s.attackT > 0) s.attackT = Math.max(0, s.attackT - STEP);
   if (s.regrabTimer > 0) s.regrabTimer = Math.max(0, s.regrabTimer - STEP);
   if (s.wallDropCd > 0) s.wallDropCd = Math.max(0, s.wallDropCd - STEP);
@@ -297,7 +304,7 @@ export function stepPlayer(s, inp, ctx) {
     const pre = Math.hypot(s.vx, s.vz);
 
     // magnetic lock: nearest opponent inside the cleave cone and reach (feet positions, metres)
-    let dirX = ax, dirZ = az, lockDist = -1;
+    let dirX = ax, dirZ = az, lockDist = -1, lockT = null;
     if (mel && mel.targets && mel.targets.length) {
       const f = feetPos(ctx), reach = m(MELEE.reach * blade.reachMult);
       let best = Infinity;
@@ -306,7 +313,7 @@ export function stepPlayer(s, inp, ctx) {
         if (d > reach || d >= best) continue;
         if (d > 0.45 && (dx * ax + dz * az) / d < MELEE.coneCos) continue;      // (very close targets are inside the body: always inside the cone)
         if (Math.abs((t.y + 0.9) - (f.y + s.height * 0.5)) > m(MELEE.vertical)) continue;
-        best = d; lockDist = d;
+        best = d; lockDist = d; lockT = t;
         if (d > 0.45) { dirX = dx / d; dirZ = dz / d; } else { dirX = ax; dirZ = az; }
       }
     }
@@ -323,17 +330,21 @@ export function stepPlayer(s, inp, ctx) {
     }
     s.parryT = 0;                                             // swinging drops the guard
     s.attackT = MELEE.attackTime; s.attackCd = MELEE.cooldown * blade.cdMult; s.attackYaw = Math.atan2(dirX, dirZ);
+    if (type === 'slash') {                                   // 3-hit chain: 1 -> 2 -> 3 -> 1 ... inside COMBO_WINDOW; the cooldown after hit 2 is 12 % shorter
+      s.comboStep = (s.comboStep % 3) + 1; s.comboResetT = COMBO_WINDOW;
+      if (s.comboStep === 2) s.attackCd *= COMBO_HIT2_CD;
+    }
     s.sfx.push('slash');
-    s.slashEvt = { dirX, dirZ, speed: Math.min(pre / SCALE, 2000), type };   // type 'slam' only announces the dive to the server: the damage comes with 'slam' on touchdown
+    s.slashEvt = { dirX, dirZ, speed: Math.min(pre / SCALE, 2000), type, comboStep: type === 'slash' ? s.comboStep : 0 };   // type 'slam' only announces the dive to the server: the damage comes with 'slam' on touchdown
 
     if (!dashing && !grappling && !s.wallRunning && type !== 'slam') {
       const lv = Math.max(m(MELEE.lungeSpeed) * blade.lungeMult, pre);
       let dur = MELEE.lungeDuration;
       if (lockDist >= 0) dur = Math.min(dur, Math.max(0, (lockDist - m(MELEE.standOff)) / lv));   // stop standOff short of the locked target
-      if (dur > STEP * 0.5) { s.lungeT = dur; s.lungeDelay = MELEE.attackTime * 0.52; s.lungeX = dirX; s.lungeZ = dirZ; s.lungeV = lv; s.lungePre = pre; }
+      if (dur > STEP * 0.5) { s.lungeT = dur; s.lungeDelay = MELEE.attackTime * 0.52; s.lungeX = dirX; s.lungeZ = dirZ; s.lungeV = lv; s.lungePre = pre; s.lungeTarget = lockT; }
     }
   }
-  if (s.wallRunning || grappling) { s.lungeT = 0; s.lungeDelay = 0; }   // catching a wall / a hook mid-lunge: that verb owns the velocity now
+  if (s.wallRunning || grappling) { s.lungeT = 0; s.lungeDelay = 0; s.lungeTarget = null; }   // catching a wall / a hook mid-lunge: that verb owns the velocity now
 
   // ---- slide / crouch state. Shift on the ground: fast enough (SLIDE.entryMinSpeed), landing from the air (>= landEntrySpeed) or on a downhill = a momentum SLIDE (with the
   // Titanfall-style boost); otherwise a plain CROUCH (SLIDE.crouchSpeed, no boost). A slide that slows below SLIDE.exitSpeed on flat ground becomes a crouch.
@@ -377,8 +388,21 @@ export function stepPlayer(s, inp, ctx) {
   }
   if (s.lungeT > 0 && s.lungeDelay <= 0 && !dashing) {        // magnetic lunge: fires on the cleave frame (no friction, no air-strafe)
     s.lungeT = Math.max(0, s.lungeT - STEP);
-    s.vx = s.lungeX * s.lungeV; s.vz = s.lungeZ * s.lungeV;
+    let lv = s.lungeV;
+    if (s.lungeTarget) {                                      // soft tracking: if the target strafed during the windup, bend the burst gently toward it (<= LUNGE_TURN rad / s), stop standOff short
+      const f = feetPos(ctx), tx = s.lungeTarget.x - f.x, tz = s.lungeTarget.z - f.z, td = Math.hypot(tx, tz);
+      if (td > 1e-3) {
+        const dot = s.lungeX * tx + s.lungeZ * tz, cross = s.lungeX * tz - s.lungeZ * tx;
+        const dA = Math.atan2(cross, dot), turn = Math.max(-LUNGE_TURN * STEP, Math.min(LUNGE_TURN * STEP, dA)), c = Math.cos(turn), sn = Math.sin(turn);
+        const nx = s.lungeX * c - s.lungeZ * sn, nz = s.lungeX * sn + s.lungeZ * c;
+        s.lungeX = nx; s.lungeZ = nz;
+        const room = td - m(MELEE.standOff);
+        if (room <= 0) { s.lungeT = 0; lv = 0; } else lv = Math.min(lv, room / STEP);   // never overshoot through the target
+      }
+    }
+    s.vx = s.lungeX * lv; s.vz = s.lungeZ * lv;
     lungeDone = s.lungeT <= 0;                                // the momentum is handed back after this tick's move (below)
+    if (lungeDone) s.lungeTarget = null;
   } else if (dashing) {                                       // locked burst
     s.vx = s.dashX * s.dashSpeed; s.vz = s.dashZ * s.dashSpeed;
   } else if (s.wallRunning) {                                 // run along the wall: speed kept (min holdSpeed), aimed along the tangent
