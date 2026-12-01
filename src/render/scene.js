@@ -46,11 +46,33 @@ import DISTRICT_MAP, { PALETTE, floorSlabs, rampSpan, boxSpan } from '../game/ma
 
 // ---- look tuning (everything the twilight mood depends on lives here) --------------------------------------------------------
 const TRIM_COLOR = 0x5b6577, TILE_M = 5, PANEL_M = 2.5;                    // cool dark steel coping trim; floor grid tile (metres); panel texture tile on boxes / ramps (metres)
-const SKY_STOPS = [[0, '#090e1a'], [0.5, '#162238'], [1, '#2a3750']];      // deep indigo zenith -> mid-sky -> misty slate horizon (screen space, top -> bottom)
-const FOG = { color: 0x1e293b, near: 140, far: 440 };                       // twilight horizon mist: keeps the entire rooftop and glowing city skyline crisp
-const SUN = { color: 0xdbeafe, intensity: 1.75, offset: [34, 70, 24] };     // crisp cool moonlight, high in the sky: short, hard shadows
-const HEMI = { sky: 0x64748b, ground: 0x1e293b, intensity: 1.35 };          // balanced cool fill: shadowed faces stay readable, but the roof stays dark
-const EXPOSURE = 0.9;                                                       // used only with the neutral tone mapper (hue-preserving highlight roll-off); see createScene
+
+const SKY_STOPS = [
+  [0, '#070b16'],
+  [0.48, '#111d31'],
+  [1, '#2a3a50']
+];
+
+const FOG = {
+  color: 0x253448,
+  near: 110,
+  far: 390
+};
+
+const SUN = {
+  color: 0xdbeafe,
+  intensity: 1.85,
+  offset: [34, 70, 24]
+};
+
+const HEMI = {
+  sky: 0x536985,
+  ground: 0x151b29,
+  intensity: 0.85
+};
+
+const EXPOSURE = 0.9;
+                                                       // used only with the neutral tone mapper (hue-preserving highlight roll-off); see createScene
 const PAINT = { white: 0xf8fafc, crimson: 0xe04f3e, gold: 0xf59e0b, chev: 0xb45309 };   // painted accents: crimson-terracotta strips, saffron bands, deep-amber chevrons (they get a faint ember emissive at night)
 const SKYLINE = { count: 48, rMin: 135, rMax: 360, baseY: -140, topNear: -25, topFar: 150, wMin: 14, wMax: 40 };   // metres: ring of towers; the base sits far below the roof, tops climb with distance
 const STRIP_PROUD = 0.06;                                                   // band thickness along the face normal (half of it stands proud of the surface)
