@@ -12,7 +12,7 @@
 // Speeds in `state` are in METRES / s (already scaled); config numbers are in old units and go through m().
 
 // MAX_FLOW_SPEED (below) is the soft aerodynamic ceiling on horizontal speed.
-import { STEP, SCALE, m, PUPPET, RUN, MOVE, JUMP, BHOP, DASH, SLIDE, WALLRUN, GRAPPLE, MANTLE, MELEE, PARRY, loadoutStats } from '../config.js';
+import { STEP, SCALE, m, PUPPET, RUN, MOVE, JUMP, BHOP, DASH, SLIDE, WALLRUN, GRAPPLE, MANTLE, MELEE, PARRY, DRIVEBY, STUNESCAPE, loadoutStats } from '../config.js';
 import { movePlayer, hasHeadroom, detectWall, groundGap, groundNormal, raycastGrapple, feetPos, checkLedgeMantle } from './world.js';
 
 // Soft aerodynamic speed ceiling, old units / s (Titanfall 2 "flow" zone). Horizontal speed above it bleeds back toward it
@@ -50,6 +50,8 @@ export function createPlayerState(cosmetics) {
            attackT: 0, attackCd: 0, attackYaw: 0,                  // melee: s left of the blade swing (MELEE.attackTime), cooldown (MELEE.cooldown x blade.cdMult), yaw the pod faces during the swing
            lungeT: 0, lungeDelay: 0, lungeX: 0, lungeZ: 1, lungeV: 0, lungePre: 0, // magnetic lunge: s left, windup delay, direction, lunge speed (m / s), momentum handed back afterwards (m / s)
            stunT: 0,           // s left of hit-stun (set by applyKnockback): input ignored, knockback plays out
+           stunLight: false, stunTotal: 0,   // the current stun is a LIGHT one (escapable with parry / dash after STUNESCAPE.minHold) / how long it was set for
+           wallSlashT: 0,      // s left of the wall-run grace after a slash started on a wall (the wall-run is kept through the drive-by)
            slashEvt: null,     // { dirX, dirZ, speed } set on the tick a slash starts; main.js sends it to the server and clears it (speed = pre-lunge horizontal speed, old units / s)
            sfx: [] };          // sound events of THIS tick ('jump' | 'airjump' | 'kick' | 'attach' | 'dash' | 'grapple' | 'slash' | 'parry'); cleared at the start of stepPlayer, read by main.js
 }
@@ -69,7 +71,7 @@ export function endGrapple(s, cd = GRAPPLE.cooldown) {
 // (the server has already applied this body's knockResist).
 // Velocity that points back at the attacker is cancelled first (so running into a slash cannot eat the knockback), then the knockback is added;
 // the vertical part lifts the pod off the floor so ground friction cannot swallow it. Grapple, dash, slide and any lunge are cut, input is ignored for `stun`.
-const COMBO_WINDOW = 1.35, COMBO_HIT2_CD = 0.56;   // s to chain the next hit / cooldown multiplier after hit 2 (chaining feels snappier; server.js mirrors both)
+const COMBO_WINDOW = 1.25, COMBO_HIT2_CD = 0.88;   // s to chain the next hit / cooldown multiplier after hit 2 (chaining feels snappier; server.js mirrors both)
 const COMBO_WIND_FRAC = 0.23, FIRST_WIND_FRAC = 0.52, HOP3_VY = 5.2;   // windup fraction of a swing: chained hits 2 & 3 flow out of the last follow-through, hit 1 loads fully; hit 3 hops (m / s)
 const LUNGE_TURN = 5.5;                           // rad / s: how fast a lunge may bend toward its locked target
 
@@ -81,8 +83,9 @@ export function applyKnockback(s, kx, ky, kz, stun = MELEE.hitStun) {
   }
   s.vx += kx; s.vz += kz;
   s.vy = Math.max(s.vy, 0) + ky;
-  s.stunT = Math.max(s.stunT, stun);
-  s.lungeT = 0; s.lungeDelay = 0; s.lungeTarget = null; s.cleaveHopT = 0; s.attackT = 0; s.dashT = 0; s.sliding = false; s.crouching = false; s.wallRunning = false; s.mantleT = 0; s.bhopTimer = 0; s.diving = false;   // a hit (or a perfect parry on YOUR slash) cancels any swing / lunge / dive on the spot
+  const light = stun <= STUNESCAPE.lightMax, eff = light ? Math.min(stun, STUNESCAPE.lightCap) : stun;   // light hits: capped, and escapable
+  if (eff >= s.stunT) { s.stunT = eff; s.stunTotal = eff; s.stunLight = light; }
+  s.lungeT = 0; s.lungeDelay = 0; s.lungeTarget = null; s.cleaveHopT = 0; s.wallSlashT = 0; s.attackT = 0; s.dashT = 0; s.sliding = false; s.crouching = false; s.wallRunning = false; s.mantleT = 0; s.bhopTimer = 0; s.diving = false;   // a hit (or a perfect parry on YOUR slash) cancels any swing / lunge / dive on the spot
   if (s.grappleActive) endGrapple(s);
 }
 
@@ -132,7 +135,10 @@ function landingSoon(ctx, s) {
 
 // One fixed tick. `ctx` is the physics world (movePlayer moves the capsule and reports the result).
 export function stepPlayer(s, inp, ctx) {
-  if (s.stunT > 0) { s.stunT = Math.max(0, s.stunT - STEP); inp = IDLE_INPUT; }   // hit-stun: knockback plays out with no steering
+  if (s.stunT > 0) {                                          // hit-stun: knockback plays out with no steering...
+    if (s.stunLight && (inp.parry || inp.dash) && s.stunTotal - s.stunT >= STUNESCAPE.minHold) s.stunT = 0;   // ...except a LIGHT stun: Right-Click parry / Phase-Dodge cancels it (this tick's input stays live)
+    else { s.stunT = Math.max(0, s.stunT - STEP); inp = IDLE_INPUT; }
+  }
   if (s.locked) inp = IDLE_INPUT;                             // stunned / frozen: no steering, jumps, dashes or slides (knockback keeps its velocity)
   s.sfx.length = 0;                                           // this tick's sound events (main.js plays them right after the step)
   const body = s.loadout.body, blade = s.loadout.blade;       // equipped LOADOUTS stat blocks
@@ -228,6 +234,10 @@ export function stepPlayer(s, inp, ctx) {
         if (!wasWallRunning && s.wallDropCd <= 0 && s.vy < 0) s.vy = m(WALLRUN.entryUp);
       }
     }
+  }
+  if (s.wallSlashT > 0) {                                     // a slash started on a wall: the wall-run survives the lunge / drive-by for wallGrace s (the stored wall is kept)
+    s.wallSlashT = Math.max(0, s.wallSlashT - STEP);
+    if (!s.wallRunning && wasWallRunning && !grounded && !grappling && s.dashT <= 0) s.wallRunning = true;
   }
   if (s.wallRunning && !wasWallRunning) s.sfx.push('attach');
   // natural drop (the wall ended / was lost, no wall-kick: a kick happens below and leaves wasWallRunning false next tick)
@@ -334,21 +344,29 @@ export function stepPlayer(s, inp, ctx) {
     s.attackT = MELEE.attackTime; s.attackCd = MELEE.cooldown * blade.cdMult; s.attackYaw = Math.atan2(dirX, dirZ);
     if (type === 'slash') {                                   // 3-hit chain: 1 -> 2 -> 3 -> 1 ... inside COMBO_WINDOW; the cooldown after hit 2 is 12 % shorter
       s.comboStep = (s.comboStep % 3) + 1; s.comboResetT = COMBO_WINDOW;
-      if (s.comboStep === 1 || s.comboStep === 2) s.attackCd *= COMBO_HIT2_CD;
+      if (s.comboStep === 2) s.attackCd *= COMBO_HIT2_CD;
       if (s.comboStep === 3 && !dashing && !grappling && !s.wallRunning) s.cleaveHopT = MELEE.attackTime * COMBO_WIND_FRAC;   // the aerial-flip finisher hops on its cleave frame
     }
+    let slingshot = false;
+    if (s.grappleActive && type === 'slash') {                // GRAPPLE-SLINGSHOT SLASH: LMB while hooked releases the hook into a boosted aerial cleave (grapple straight into a target, press LMB)
+      slingshot = true; endGrapple(s); grappling = false;
+      s.vx += dirX * DRIVEBY.slingBoost; s.vz += dirZ * DRIVEBY.slingBoost;   // (m / s)
+      s.vy += DRIVEBY.slingLift; launched = true; s.coyote = 0; s.sfx.push('grapple');
+    }
+    if (type === 'slash' && s.wallRunning) s.wallSlashT = DRIVEBY.wallGrace;   // wall-run drive-by: keep the wall through this slash
+    const fastWind = type === 'slash' && (slingshot || pre / SCALE >= DRIVEBY.fastSpeed);   // parkour speed or a hook: the short windup, so the flyby lands as you streak past
     s.sfx.push('slash');
     s.slashEvt = { dirX, dirZ, speed: Math.min(pre / SCALE, 2000), type, comboStep: type === 'slash' ? s.comboStep : 0 };   // type 'slam' only announces the dive to the server: the damage comes with 'slam' on touchdown
 
-    if (!dashing && !grappling && !s.wallRunning && type !== 'slam') {
+    if (!dashing && !grappling && (!s.wallRunning || type === 'slash') && type !== 'slam') {   // (a wall-run slash may lunge: wallSlashT keeps the wall)
       const lv = Math.max(m(MELEE.lungeSpeed) * blade.lungeMult, pre);
       let dur = MELEE.lungeDuration;
       if (lockDist >= 0) dur = Math.min(dur, Math.max(0, (lockDist - m(MELEE.standOff)) / lv));   // stop standOff short of the locked target
-      const windFrac = type === 'slash' && s.comboStep >= 2 ? COMBO_WIND_FRAC : FIRST_WIND_FRAC;   // chained hits: a short 0.23 windup, hit 1: the full 0.52 (scene.js + server.js mirror it)
+      const windFrac = type === 'slash' && (s.comboStep >= 2 || fastWind) ? (fastWind ? DRIVEBY.fastWindFrac : COMBO_WIND_FRAC) : FIRST_WIND_FRAC;   // chained hits: a short 0.23 windup, hit 1: the full 0.52 (scene.js + server.js mirror it)
       if (dur > STEP * 0.5) { s.lungeT = dur; s.lungeDelay = MELEE.attackTime * windFrac; s.lungeX = dirX; s.lungeZ = dirZ; s.lungeV = lv; s.lungePre = pre; s.lungeTarget = lockT; }
     }
   }
-  if (s.wallRunning || grappling) { s.lungeT = 0; s.lungeDelay = 0; s.lungeTarget = null; }   // catching a wall / a hook mid-lunge: that verb owns the velocity now
+  if (grappling || (s.wallRunning && s.wallSlashT <= 0)) { s.lungeT = 0; s.lungeDelay = 0; s.lungeTarget = null; }   // catching a wall / a hook mid-lunge: that verb owns the velocity now
 
   // ---- slide / crouch state. Shift on the ground: fast enough (SLIDE.entryMinSpeed), landing from the air (>= landEntrySpeed) or on a downhill = a momentum SLIDE (with the
   // Titanfall-style boost); otherwise a plain CROUCH (SLIDE.crouchSpeed, no boost). A slide that slows below SLIDE.exitSpeed on flat ground becomes a crouch.

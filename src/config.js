@@ -234,6 +234,32 @@ export const MELEE = {
   vertical: 88,        // old units (2.2 m): max vertical distance between the two capsule centres for a slash to connect
 };
 
+// ---- high-speed flow: grapple drive-bys, wall-run slashes and mid-air clashes. Shared by player.js (client) and server.js, so both sides always agree.
+// A slash started at parkour speed (>= fastSpeed) or straight off a grapple uses the SHORT chained windup (fastWindFrac x MELEE.attackTime) so a flyby lands as you streak past;
+// the server mirrors that timer. At speed the plasma cleave also grows (reach + speed-scaled bonus) and, from wideSpeed, becomes a wide drive-by arc at close range.
+export const DRIVEBY = {
+  fastSpeed: 520,      // units / s: a slash started at (or above) this horizontal speed, or while hooked, uses the fast windup
+  fastWindFrac: 0.23,  // windup as a fraction of MELEE.attackTime (0.23 x 0.50 s = 115 ms, same as chained hits 2 & 3; a standing hit 1 loads 0.52 = 260 ms)
+  grappleGraceMs: 150, // ms (server): a slash within this long of the last state packet that reported a hook counts as a grapple slash
+  reachBonus: 1.5,     // m: extra cleave reach at full parkour speed (scales 0 -> 1 from speedBonusFrom to speedBonusTo)
+  speedBonusFrom: 450, // units / s: horizontal speed where the speed-scaled reach starts
+  speedBonusTo: 760,   // units / s: speed where it is at full strength (= MELEE.dmgSpeedMax)
+  wideSpeed: 520,      // units / s: at or above this the cleave also accepts a wide drive-by arc...
+  wideConeCos: -0.35,  // ...cosine of its half-angle (about 110 degrees each side = a ~220 degree arc: grazing past an opponent at 18 m / s still registers)
+  wideRange: 3.6,      // m: ...but only this close (measured to the target's capsule axis)
+  slingBoost: 3.5,     // m / s: horizontal boost along the aim when LMB releases a hook into a slash (the Grapple-Slingshot Slash)
+  slingLift: 2.2,      // m / s: upward boost on the same release
+  wallGrace: 0.25,     // s: a wall-run is kept through a slash this long (the lunge may bend toward the target without dropping the wall)
+};
+
+// ---- hit-stun escape: a LIGHT hit's stun (<= lightMax) is capped at lightCap and can be cancelled early with Right-Click parry or the Phase-Dodge dash after minHold,
+// so a fast 3-hit combo can never feel like an unbreakable stun-lock. Heavy stuns (a hook hit, the attacker of a perfect parry) are not escapable.
+export const STUNESCAPE = {
+  lightMax: 0.3,       // s: knockback stuns up to this long count as light (MELEE.hitStun = 0.25)
+  lightCap: 0.2,       // s: a light stun never lasts longer than this
+  minHold: 0.08,       // s: how long a light stun must have run before parry / dash may cancel it (so a single input cannot dodge the hit itself)
+};
+
 // ---- parry / block (Slice M2, Right-Click). Holding the guard for `duration` s: the first `perfectWindow` s is a PERFECT parry (a slash into it does nothing to the
 // defender and staggers + shoves the attacker), the rest is a regular block (damage x blockDmgMult, knockback x blockKnockMult). The SERVER judges it (server.js imports this block).
 export const PARRY = {
