@@ -605,11 +605,16 @@ function fillTrailPos(pos, out, wf) {
   const n = SLASH.trailSegs, V = TRAIL_V, off = [0, 0.07, 0.28, 0.58, 1];
   for (let i = 0; i <= n; i++) {
     const u = i / n, th = ARC_HALF - 2 * ARC_HALF * u;                    // u = 0 right end of the arc, u = 1 left end (a right -> left sweep runs u 0 -> 1)
-    const w = (SLASH.trailMin + (SLASH.trailMax - SLASH.trailMin) * Math.pow(Math.sin(Math.PI * u), 0.8)) * wf;
+    const flame = 1 + 0.16 * Math.sin(u * 28.0) + 0.09 * Math.cos(u * 47.0);   // jagged anime flame-serration along the wake
+    const w = (SLASH.trailMin + (SLASH.trailMax - SLASH.trailMin) * Math.pow(Math.sin(Math.PI * u), 0.65)) * wf * flame;
     const sx = -Math.sin(th), sz = Math.cos(th);
-    for (let k = 0; k < V; k++) pos.set([sx * (out - w * off[k]), 0, sz * (out - w * off[k])], (i * V + k) * 3);
+    for (let k = 0; k < V; k++) {
+      const lick = k >= 3 ? (1 + 0.12 * Math.sin(u * 38.0 + k)) : 1;     // outer amber/crimson wake licks unevenly while the white-hot cutting edge stays razor-clean
+      pos.set([sx * (out - w * off[k] * lick), 0, sz * (out - w * off[k] * lick)], (i * V + k) * 3);
+    }
   }
 }
+
 function makeTrail(hotCol, bodyCol, amberCol, tailCol, out) {
   const n = SLASH.trailSegs, V = TRAIL_V, pos = new Float32Array((n + 1) * V * 3), col = new Float32Array((n + 1) * V * 4), idx = [];
   const tones = [hotCol, hotCol, bodyCol, amberCol, tailCol], gain = [1.5, 1.3, 1, 1, 1];
@@ -1609,14 +1614,14 @@ export function createScene() {
   const waveStarGeo = new THREE.ShapeGeometry(starShape).scale(0.55, 0.55, 1);                  // 4-point glint, 0.55 m radius
   const waves = [];
   for (let i = 0; i < WAVE_N; i++) {
-    const mk = () => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false, fog: false });
+    const mk = (dt) => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: dt, toneMapped: false, fog: false });
     const grp = new THREE.Group(), parts = {};
-    for (const [key, geo, z] of [['glowA', waveBladeGeo, 0], ['glowB', waveBladeGeo, 0.002], ['coreA', waveBladeGeo, 0.004], ['coreB', waveBladeGeo, 0.006], ['star', waveStarGeo, 0.008]]) {
-      const mat = mk(), o = new THREE.Mesh(geo, mat); o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; o.renderOrder = 6; o.position.z = z; o.visible = false;
+    for (const [key, geo, z, dt] of [['glowA', waveBladeGeo, 0, false], ['glowB', waveBladeGeo, 0.002, false], ['coreA', waveBladeGeo, 0.004, true], ['coreB', waveBladeGeo, 0.006, true], ['star', waveStarGeo, 0.008, true]]) {
+      const mat = mk(dt), o = new THREE.Mesh(geo, mat); o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; o.renderOrder = 6; o.position.z = z; o.visible = false;
       grp.add(o); parts[key] = o; parts[key + 'Mat'] = mat;
     }
     grp.visible = false; scene.add(grp);
-    waves.push({ grp, ...parts, t: -1, mode: 'cut', ang: 0, len: 1 });
+    waves.push({ grp, ...parts, t: -1, mode: 'cut', ang: 0, len: 1, tilt: 0, asym: 1 });
   }
   const _wd = new THREE.Vector3(), _wq = new THREE.Quaternion();
   // pos = {x, y, z} metres (the contact point); color = hex / THREE.Color (the glow of the soft twin); scale ~ 1 = a normal hit (it only stretches the length a little)
@@ -1633,7 +1638,7 @@ export function createScene() {
       if (Math.hypot(_wd.x, _wd.y) > 0.05) { ang = Math.atan2(_wd.y, _wd.x); if (_wd.x < 0) ang += Math.PI; }   // keep the blade pointing right-ish (a line has no head)
     }
     if (!clash && opts && opts.uppercut) ang = -ang;                     // flipped vertically for an uppercut
-    w.mode = mode; w.ang = ang; w.len = 0.5 + 0.2 * scale;                                           // (the blade is 4.2 m now: the scale only nudges the length)
+    w.mode = mode; w.ang = ang; w.len = 0.5 + 0.2 * scale; w.tilt = (Math.random() - 0.5) * 0.34; w.asym = 0.82 + Math.random() * 0.36;
     w.glowA.visible = w.coreA.visible = true;
     w.glowB.visible = w.coreB.visible = w.star.visible = clash;
     w.grp.position.set(pos.x, pos.y, pos.z); w.t = 0; w.grp.visible = true;
@@ -1644,20 +1649,22 @@ export function createScene() {
       w.t += dt;
       const clash = w.mode === 'clash', k = w.t / (clash ? CLASH_T : CUT_T);
       if (k >= 1) { w.t = -1; w.grp.visible = false; continue; }
-      w.grp.quaternion.copy(camera.quaternion);                          // everything faces the camera
+      w.grp.quaternion.copy(camera.quaternion);
       const e = 1 - Math.pow(1 - k, 3), pinch = Math.max(0, 1 - Math.pow(k, 1.6)), fade = Math.pow(1 - k, 0.8);
       if (!clash) {                                                      // single cut: shoots outward lengthwise while pinching razor-thin
-        const sx = (0.25 + 1.2 * e) * w.len;
+        const sx = (0.25 + 1.3 * e) * w.len;
         w.coreA.rotation.z = w.glowA.rotation.z = w.ang;
-        w.coreA.scale.set(sx, pinch, 1); w.glowA.scale.set(sx * 0.92, pinch * 2.6, 1);
-        w.coreAMat.opacity = fade; w.glowAMat.opacity = 0.7 * fade;
-      } else {                                                           // crossed steel: two blades at +-45 deg + the star glint (flares fast, then pinches out)
-        const sx = (0.3 + 0.9 * e) * w.len;
-        w.coreA.rotation.z = w.glowA.rotation.z = Math.PI / 4; w.coreB.rotation.z = w.glowB.rotation.z = -Math.PI / 4;
-        for (const [core, glow] of [[w.coreA, w.glowA], [w.coreB, w.glowB]]) { core.scale.set(sx, pinch, 1); glow.scale.set(sx * 0.92, pinch * 2.6, 1); }
-        w.coreAMat.opacity = w.coreBMat.opacity = fade; w.glowAMat.opacity = w.glowBMat.opacity = 0.5 * fade;
-        const fl = k < 0.3 ? k / 0.3 : 1, sp = (0.5 + 0.65 * fl) * w.len * 1.2;
-        w.star.scale.set(sp * (0.4 + 0.6 * pinch), sp * pinch, 1); w.starMat.opacity = Math.pow(1 - k, 1.1);
+        w.coreA.scale.set(sx, pinch * 0.85, 1); w.glowA.scale.set(sx * 0.95, pinch * 2.8, 1);
+        w.coreAMat.opacity = fade; w.glowAMat.opacity = 0.78 * fade;
+      } else {                                                           // crossed steel: asymmetric uneven X-blades + sharp 4-point star glint
+        const sx = (0.3 + 1.0 * e) * w.len;
+        w.coreA.rotation.z = w.glowA.rotation.z = Math.PI / 4 + w.tilt; w.coreB.rotation.z = w.glowB.rotation.z = -Math.PI / 4 + w.tilt;
+        w.coreA.scale.set(sx * w.asym, pinch * 0.85, 1); w.glowA.scale.set(sx * w.asym * 0.94, pinch * 2.8, 1);
+        w.coreB.scale.set(sx / w.asym, pinch * 0.85, 1); w.glowB.scale.set(sx * 0.94 / w.asym, pinch * 2.8, 1);
+        w.coreAMat.opacity = w.coreBMat.opacity = fade; w.glowAMat.opacity = w.glowBMat.opacity = 0.58 * fade;
+        const fl = k < 0.25 ? k / 0.25 : 1, sp = (0.55 + 0.75 * fl) * w.len * 1.3;
+        w.star.rotation.z = w.tilt * 0.5;
+        w.star.scale.set(sp * (0.35 + 0.65 * pinch), sp * pinch, 1); w.starMat.opacity = Math.pow(1 - k, 1.05);
       }
     }
   }
