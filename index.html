@@ -157,7 +157,7 @@
   #scoreboard .sw { width: 9px; height: 9px; border-radius: 2px; flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .2); }
   #scoreboard .n { text-align: right; font-family: var(--mono); }
 
-  /* controls hint (created by main.js, bottom left): fades away after 8 s in the match */
+  /* controls hint (created by main.js, bottom left): fades away after 8 s in the match; its text follows the player's keybinds */
   #hint { position: fixed; left: 14px; bottom: 12px; font: 500 11px/1.2 var(--font); letter-spacing: .06em; color: rgba(148, 163, 184, .7); text-shadow: 0 1px 3px #000;
     pointer-events: none; z-index: 5; white-space: nowrap; transition: opacity 1.2s ease; }
 
@@ -244,6 +244,40 @@
   #controls { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--edge); display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 5px 12px; font-size: 11.5px; }
   #controls b { color: var(--amber); font-family: var(--mono); font-size: 11px; font-weight: 600; white-space: nowrap; }
   #controls span { color: var(--dim); }
+
+  /* ---- KEYBINDS: a ghost button above ENTER ARENA opens an obsidian-glass drawer (2-column grid of clickable key pills) over the lobby ---- */
+  #keybindsBtn { width: 100%; margin-top: 12px; padding: 10px; background: rgba(4, 7, 12, .6); border: 1px solid var(--edge); border-radius: 4px; color: var(--ink);
+    font: 700 11.5px var(--font); letter-spacing: 4px; cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+  #keybindsBtn:hover { color: #fff; border-color: var(--cyan); background: rgba(34, 211, 238, .1); }
+  #keybindsBtn:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  #keybindsBtn + #playBtn { margin-top: 8px; }
+  #keybindsModal { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center;
+    background: rgba(4, 7, 12, .55); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+  #keybindsModal[hidden] { display: none; }
+  .kb-card { position: relative; width: min(580px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; box-sizing: border-box; padding: 24px 26px 20px;
+    border-radius: 8px; background: rgba(9, 13, 22, .94); border: 1px solid var(--edge); box-shadow: 0 24px 70px rgba(0, 0, 0, .65); }
+  .kb-card::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, var(--cyan), var(--amber)); }
+  .kb-card h2 { margin: 0 0 4px; font-size: 18px; font-weight: 800; letter-spacing: 5px; color: #fff; }
+  .kb-sub { display: block; margin-bottom: 16px; color: var(--amber); font-size: 10px; font-weight: 600; letter-spacing: 2.5px; line-height: 1.5; }
+  #kbGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 24px; }
+  @media (max-width: 520px) { #kbGrid { grid-template-columns: 1fr; } }
+  .kb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; padding: 4px 0; border-bottom: 1px solid var(--edge); }
+  .kb-row > span { color: var(--dim); font-size: 10px; font-weight: 600; letter-spacing: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kb-pill { flex: none; min-width: 78px; padding: 7px 10px; background: rgba(4, 7, 12, .7); border: 1px solid rgba(255, 255, 255, .16); border-radius: 4px; color: #fff;
+    font: 600 12px var(--mono); letter-spacing: 1px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+  .kb-pill:hover { border-color: var(--cyan); background: rgba(34, 211, 238, .1); }
+  .kb-pill:focus-visible, .kb-actions button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  .kb-pill.unset { color: var(--slate); }
+  .kb-pill.listening { color: #031017; background: var(--amber); border-color: var(--amber); animation: kbpulse .7s ease-in-out infinite alternate; }
+  @keyframes kbpulse { from { box-shadow: 0 0 0 0 rgba(255, 170, 0, 0); } to { box-shadow: 0 0 0 4px rgba(255, 170, 0, .35), 0 0 14px rgba(255, 170, 0, .55); } }
+  #kbMsg { min-height: 16px; margin-top: 14px; color: var(--amber); font-size: 11.5px; letter-spacing: 1px; text-align: center; }
+  .kb-note { margin-top: 4px; color: var(--dim); font-size: 10.5px; line-height: 1.5; text-align: center; }
+  .kb-actions { display: flex; gap: 10px; margin-top: 14px; }
+  .kb-actions button { flex: 1; padding: 11px; border-radius: 4px; font: 700 11.5px var(--font); letter-spacing: 3px; cursor: pointer; transition: border-color .15s, color .15s, background .15s, box-shadow .15s; }
+  #kbReset { background: rgba(4, 7, 12, .6); border: 1px solid var(--edge); color: var(--dim); }
+  #kbReset:hover { color: #fff; border-color: var(--coral); background: rgba(255, 123, 94, .1); }
+  #kbDone { background: linear-gradient(180deg, #3be0f5, #14b8d4); border: 0; color: #031017; box-shadow: 0 0 0 1px rgba(34, 211, 238, .5); }
+  #kbDone:hover { box-shadow: 0 0 0 1px rgba(34, 211, 238, .8), 0 8px 24px rgba(34, 211, 238, .3); }
 </style>
 </head>
 <body>
@@ -328,20 +362,37 @@
       </div>
       <div id="perk"></div>
       <div id="stats"></div>
+      <button id="keybindsBtn" type="button" aria-haspopup="dialog" aria-controls="keybindsModal">KEYBINDS</button>
       <button id="playBtn" type="button">ENTER ARENA</button>
       <div id="overlayMsg"></div>
+      <!-- the key labels below are rewritten by main.js from the player's keybinds (data-bind) -->
       <div id="controls">
-        <b>WASD</b><span>move</span>
-        <b>Space</b><span>jump / wall-kick</span>
-        <b>Shift</b><span>slide (hold)</span>
-        <b>F</b><span>dash</span>
-        <b>Left-Click</b><span>blade slash</span>
-        <b>Right-Click</b><span>parry</span>
-        <b>E</b><span>grapple (hold)</span>
+        <b data-bind="move">WASD</b><span>move</span>
+        <b data-bind="jump">SPACE</b><span>jump / wall-kick</span>
+        <b data-bind="slide">SHIFT</b><span>slide (hold)</span>
+        <b data-bind="dash">Q</b><span>dash</span>
+        <b data-bind="attack">LMB</b><span>blade slash</span>
+        <b data-bind="parry">RMB</b><span>parry</span>
+        <b data-bind="grapple">E</b><span>grapple (hold)</span>
         <b>R</b><span>stuck? respawn</span>
         <b>Tab</b><span>scoreboard</span>
         <b>F3</b><span>debug readout</span>
         <b>M</b><span>mute</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- KEYBINDS drawer: click a pill, then press a key or a mouse button (Esc cancels). Saved in localStorage ('pf_binds') by input.js. -->
+  <div id="keybindsModal" role="dialog" aria-modal="true" aria-labelledby="kbTitle" hidden>
+    <div class="kb-card">
+      <h2 id="kbTitle">KEYBINDS</h2>
+      <span class="kb-sub">CLICK A KEY, THEN PRESS A KEY OR MOUSE BUTTON &middot; ESC CANCELS</span>
+      <div id="kbGrid"></div>
+      <div id="kbMsg" role="status" aria-live="polite"></div>
+      <div class="kb-note">Arrow keys, Right Shift, F and mouse side buttons stay as backups unless you bind them yourself.</div>
+      <div class="kb-actions">
+        <button id="kbReset" type="button">RESET DEFAULTS</button>
+        <button id="kbDone" type="button">DONE</button>
       </div>
     </div>
   </div>

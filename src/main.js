@@ -9,6 +9,10 @@
 // FOV / sensitivity are applied by writing CAM.fov / CAM.mouseSens (config.js) BEFORE the scene and camera rig are created, and live while you drag the sliders.
 // RETURN TO LOBBY: while the pointer is released (Esc) the pause prompt shows a CHANGE LOADOUT / LOBBY button: leaveToLobby() drops out of the match (the socket is cycled so the server
 // removes the old pod), clears remotes + ragdolls, shows the lobby again and restarts the live preview, so chassis / blade / trail / colours / FOV / sensitivity can be changed and ENTER ARENA pressed again.
+// KEYBINDS: the lobby's KEYBINDS button opens an obsidian-glass drawer (#keybindsModal) listing the 10 remappable actions of input.js (move x4, jump, slide, grapple, dash, attack, parry) as clickable key
+// pills. Click a pill -> "..." (pulsing) -> the next keydown (Esc cancels, it is never bound) or mousedown (Mouse0..Mouse4) is passed to setBind(); a code that was on another action is moved
+// (that action shows an em dash = unbound). Bindings persist in localStorage ('pf_binds', input.js). The in-match #hint and the lobby controls list always show the CURRENT keys (applyBindLabels).
+// While a pill is listening, a capture-phase window listener swallows the event so neither input.js nor the other hotkeys (Tab / F3 / B / R / M) ever see it.
 //
 // One local tick (STEP = 1/60):
 //   1. read input -> stepPlayer (queues the kinematic move)      2. stepWorld (capsule moves, ragdolls tumble)
@@ -42,7 +46,7 @@ import DISTRICT_MAP from './game/maps.js';
 import { createWorld, addPlayerCapsule, stepWorld, feetPos, placePlayer, hasFallen } from './physics/world.js';
 import { createPlayerState, stepPlayer, endGrapple, torsoPos, applyKnockback } from './physics/player.js';
 import { spawnRagdoll, syncRagdollMeshes, despawnRagdoll, ragdollCenter, ragdollVelocity } from './physics/ragdoll.js';
-import { readInput, clearInput } from './input.js';
+import { readInput, clearInput, getBinds, setBind, resetBinds, formatBind, ACTIONS } from './input.js';
 import { createScene, createPreviewRenderer, SLASH, slashP0 } from './render/scene.js';
 import { createCameraRig, forwardOf, updateCamera, triggerLandDip } from './render/camera.js';
 
@@ -287,9 +291,8 @@ async function boot() {
   let showDebug = false;                                            // F3: the raw movement telemetry line (#hud), hidden by default
   let inGameT = 0, hintShown = true;                                // seconds in the current match (drives the controls-hint fade)
   const toast = (msg, t = 1.6) => { el.toast.textContent = msg; toastT = t; };
-  const hint = document.createElement('div');               // controls hint (bottom left); fades out after HINT_SECONDS in the match
+  const hint = document.createElement('div');               // controls hint (bottom left); fades out after HINT_SECONDS in the match. Its text is (re)written by applyBindLabels() from the current keybinds.
   hint.id = 'hint';
-  hint.textContent = 'LMB Slash (sliding: Uppercut | falling: Slam)  \u00b7  RMB Parry  \u00b7  E Grapple  \u00b7  Q/F Dodge  \u00b7  B Bot  \u00b7  F3 Debug';
   document.body.appendChild(hint);
 
   // ---- saved lobby choices: loadout (cosmetics), FOV, mouse sensitivity. Applied BEFORE the scene / camera rig exist so the very first frame already uses them. -----------------
@@ -914,8 +917,107 @@ async function boot() {
   el.name.value = store.get('pf3d.name') || '';
   refreshLobby();
 
+  // ================================================================ KEYBINDS MENU ================================================================
+  // The binding map itself (defaults, localStorage 'pf_binds', duplicate clearing) lives in input.js; this block is only the UI: the in-match hint + lobby controls labels,
+  // and the #keybindsModal drawer with one clickable pill per action.
+  const kb = { modal: $('keybindsModal'), grid: $('kbGrid'), msg: $('kbMsg'), open: $('keybindsBtn'), reset: $('kbReset'), done: $('kbDone') };
+  const ACTION_LABEL = new Map(ACTIONS);
+  const kbPills = new Map();                                // action -> pill button
+  const RESERVED = { KeyR: 'RESPAWN', KeyB: 'the SPARRING BOT', KeyM: 'MUTE', Tab: 'the SCOREBOARD', F3: 'the DEBUG readout' };   // fixed hotkeys in this file: they still fire next to the bind
+  let kbListening = null;                                   // the action whose pill is waiting for the next key / mouse button
+  let kbSwallowClick = false, kbSwallowMenu = false;        // swallow the click / context menu that the mouse press we just bound would otherwise trigger
+
+  // The text that shows the CURRENT keys: the bottom-left match hint and the lobby's controls list ([data-bind] elements).
+  function applyBindLabels() {
+    const b = getBinds(), f = formatBind;
+    hint.textContent = f(b.attack) + ' Slash (sliding: Uppercut | falling: Slam)  \u00b7  ' + f(b.parry) + ' Parry  \u00b7  ' + f(b.grapple) + ' Grapple  \u00b7  ' +
+      f(b.dash) + ' Dodge  \u00b7  B Bot  \u00b7  F3 Debug';
+    const mv = [b.forward, b.left, b.back, b.right].map(f);
+    const txt = { move: mv.every((s) => s.length === 1) ? mv.join('') : mv.join(' '), jump: f(b.jump), slide: f(b.slide), dash: f(b.dash), attack: f(b.attack), parry: f(b.parry), grapple: f(b.grapple) };
+    for (const n of document.querySelectorAll('#controls [data-bind]')) if (txt[n.dataset.bind] !== undefined) n.textContent = txt[n.dataset.bind];
+  }
+  function renderKb() {
+    const b = getBinds();
+    for (const [a, pill] of kbPills) {
+      const on = kbListening === a;
+      pill.classList.toggle('listening', on);
+      pill.classList.toggle('unset', !on && !b[a]);
+      pill.textContent = on ? '...' : formatBind(b[a]);
+      pill.setAttribute('aria-label', ACTION_LABEL.get(a) + ': ' + (on ? 'press a key' : b[a] ? formatBind(b[a]) : 'unbound'));
+    }
+    applyBindLabels();
+  }
+  function startListen(a) {
+    kbListening = a;
+    kb.msg.textContent = 'PRESS A KEY OR MOUSE BUTTON FOR ' + ACTION_LABEL.get(a) + '  \u00b7  ESC CANCELS';
+    renderKb();
+  }
+  function stopListen(message) {
+    kbListening = null;
+    kb.msg.textContent = message || '';
+    renderKb();
+  }
+  function commitBind(a, code) {
+    const before = getBinds();
+    let stolen = null;
+    for (const [o] of ACTIONS) if (o !== a && before[o] === code) stolen = o;
+    setBind(a, code);                                       // persists to localStorage and unbinds `code` on any other action
+    let text = stolen ? formatBind(code) + ' moved from ' + ACTION_LABEL.get(stolen) + ' (now unbound)' : ACTION_LABEL.get(a) + '  =  ' + formatBind(code);
+    if (RESERVED[code]) text += '  \u00b7  NOTE: ' + formatBind(code) + ' still triggers ' + RESERVED[code];
+    stopListen(text);
+  }
+  function openKeybinds() {
+    kb.modal.hidden = false;
+    stopListen('');
+    const first = kbPills.values().next().value; if (first) first.focus();
+  }
+  function closeKeybinds() {
+    if (kb.modal.hidden) return;
+    kb.modal.hidden = true;
+    stopListen('');
+    kb.open.focus();
+  }
+
+  for (const [a, label] of ACTIONS) {                       // the 10-pill grid (2 columns, see #kbGrid)
+    const row = document.createElement('div'); row.className = 'kb-row';
+    const name = document.createElement('span'); name.textContent = label;
+    const pill = document.createElement('button'); pill.type = 'button'; pill.className = 'kb-pill'; pill.dataset.action = a;
+    pill.addEventListener('click', () => startListen(a));
+    row.append(name, pill); kb.grid.appendChild(row); kbPills.set(a, pill);
+  }
+  kb.open.addEventListener('click', openKeybinds);
+  kb.done.addEventListener('click', closeKeybinds);
+  kb.reset.addEventListener('click', () => { resetBinds(); stopListen('DEFAULTS RESTORED'); });
+  kb.modal.addEventListener('mousedown', (e) => { if (e.target === kb.modal && !kbListening) closeKeybinds(); });   // a click on the dim backdrop closes the drawer (not while a pill is listening: that press is the bind)
+
+  // Capture-phase window listeners: they run BEFORE input.js and the hotkey handlers, and swallow everything the pill is waiting for (and Esc to close the drawer).
+  window.addEventListener('keydown', (e) => {
+    if (kb.modal.hidden) return;
+    if (kbListening) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.repeat) return;                                 // a held Enter / Space that opened the pill must not bind itself
+      if (e.code === 'Escape') { stopListen('CANCELLED'); return; }   // Esc cancels listening and is never bound
+      if (!e.code || e.code === 'Unidentified') return;
+      commitBind(kbListening, e.code);
+    } else if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeKeybinds(); }
+  }, true);
+  window.addEventListener('mousedown', (e) => {
+    if (kb.modal.hidden) return;
+    if (!kbListening) { if (e.button >= 3) e.preventDefault(); return; }   // no browser back / forward while the drawer is open
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.button < 0 || e.button > 4) return;
+    if (e.button === 0) { kbSwallowClick = true; setTimeout(() => { kbSwallowClick = false; }, 400); }       // the click that follows this press must not hit the button under the cursor
+    if (e.button === 2) { kbSwallowMenu = true; setTimeout(() => { kbSwallowMenu = false; }, 400); }        // ...nor open the browser context menu
+    commitBind(kbListening, 'Mouse' + e.button);
+  }, true);
+  window.addEventListener('click', (e) => { if (kbSwallowClick) { kbSwallowClick = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  window.addEventListener('contextmenu', (e) => { if (!kb.modal.hidden && (kbListening || kbSwallowMenu)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  for (const type of ['mouseup', 'auxclick']) window.addEventListener(type, (e) => { if (!kb.modal.hidden && e.button >= 3) e.preventDefault(); }, true);
+  renderKb();                                               // fills the pills and writes the labels / hint from the saved bindings
+
   function play() {
     if (el.play.disabled) return;
+    closeKeybinds();
     myName = el.name.value.trim().slice(0, 16) || 'Player';
     cos = sanitizeCosmetics(cos);
     store.set('pf3d.name', el.name.value.trim()); persistLoadout();
