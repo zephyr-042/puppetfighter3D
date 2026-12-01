@@ -69,7 +69,7 @@ export function endGrapple(s, cd = GRAPPLE.cooldown) {
 // (the server has already applied this body's knockResist).
 // Velocity that points back at the attacker is cancelled first (so running into a slash cannot eat the knockback), then the knockback is added;
 // the vertical part lifts the pod off the floor so ground friction cannot swallow it. Grapple, dash, slide and any lunge are cut, input is ignored for `stun`.
-const COMBO_WINDOW = 1.25, COMBO_HIT2_CD = 0.88;   // s to chain the next hit / cooldown multiplier after hit 2 (chaining feels snappier; server.js mirrors both)
+const COMBO_WINDOW = 1.35, COMBO_HIT2_CD = 0.56;   // s to chain the next hit / cooldown multiplier after hit 2 (chaining feels snappier; server.js mirrors both)
 const COMBO_WIND_FRAC = 0.23, FIRST_WIND_FRAC = 0.52, HOP3_VY = 5.2;   // windup fraction of a swing: chained hits 2 & 3 flow out of the last follow-through, hit 1 loads fully; hit 3 hops (m / s)
 const LUNGE_TURN = 5.5;                           // rad / s: how fast a lunge may bend toward its locked target
 
@@ -334,7 +334,7 @@ export function stepPlayer(s, inp, ctx) {
     s.attackT = MELEE.attackTime; s.attackCd = MELEE.cooldown * blade.cdMult; s.attackYaw = Math.atan2(dirX, dirZ);
     if (type === 'slash') {                                   // 3-hit chain: 1 -> 2 -> 3 -> 1 ... inside COMBO_WINDOW; the cooldown after hit 2 is 12 % shorter
       s.comboStep = (s.comboStep % 3) + 1; s.comboResetT = COMBO_WINDOW;
-      if (s.comboStep === 2) s.attackCd *= COMBO_HIT2_CD;
+      if (s.comboStep === 1 || s.comboStep === 2) s.attackCd *= COMBO_HIT2_CD;
       if (s.comboStep === 3 && !dashing && !grappling && !s.wallRunning) s.cleaveHopT = MELEE.attackTime * COMBO_WIND_FRAC;   // the aerial-flip finisher hops on its cleave frame
     }
     s.sfx.push('slash');

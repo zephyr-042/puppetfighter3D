@@ -47,7 +47,7 @@ import { createScene, createPreviewRenderer, SLASH, slashP0 } from './render/sce
 import { createCameraRig, forwardOf, updateCamera, triggerLandDip } from './render/camera.js';
 
 const SEND_EVERY = 2;               // sim ticks per 'state' packet: 60 Hz / 2 = 30 Hz
-const SMOOTH = 18;                  // remote smoothing rate: k = 1 - exp(-SMOOTH * dt)
+const SMOOTH = 26;                  // tighter remote tracking so online opponents match their server hitbox more closely
 const SNAP_DIST = 20;               // m: a remote farther than this from its target snaps instead of gliding (respawn, long lag spike)
 const RESPAWN_FALLBACK = 4;         // s: respawn locally if the server never answers
 const TETHER_SLOTS = 6;             // view.setGrapple slots (0 = you, 1.. = remote players); the server caps the room at 6

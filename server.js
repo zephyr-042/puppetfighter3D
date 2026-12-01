@@ -37,7 +37,7 @@ const WINDUP_MS = Math.round(0.52 * MELEE.attackTime * 1000);       // matches S
 const CHAIN_WINDUP_MS = Math.round(0.23 * MELEE.attackTime * 1000);  // chained hits 2 & 3 start from the previous follow-through: the short 0.23 windup (player.js COMBO_WIND_FRAC, scene.js COMBO_P0)
 const SPEED_SLACK = 1.25, SPEED_SLACK_ADD = 60;                   // a claimed slash speed may exceed the speed the server last saw by 25 % + 60 units / s (state packets are 30 Hz)
 const VERT_M = MELEE.vertical * SCALE;
-const COMBO_WINDOW_MS = 1250, COMBO_SLACK_MS = 150, COMBO_HIT2_CD = 0.88, COMBO_FINISHER = 1.18;   // 3-hit chain (mirrors player.js): chain window, jitter slack, cooldown multiplier after hit 2, finisher damage / knockback
+const COMBO_WINDOW_MS = 1350, COMBO_SLACK_MS = 150, COMBO_HIT2_CD = 0.56, COMBO_FINISHER = 1.18;   // 3-hit chain (mirrors player.js): chain window, jitter slack, cooldown multiplier after hit 2, finisher damage / knockback
 const FLAG_SLACK_MS = 120;                                        // jitter allowance on the client-reported parry / dodge windows (state packets are 30 Hz)
 const STAND_HEIGHT = 1.8;                                         // metres (72 old units)
 const CORS_ORIGINS = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()) : null;   // dev only (vite on another port)
@@ -505,7 +505,7 @@ io.on('connection', (socket) => {
     if (!p.joined || p.dead || p.ragdoll || p.respawnPending || !d || typeof d !== 'object') return;   // KO'd / tumbling / falling pods cannot swing
     const now = Date.now();
     if (now < p.stunUntil) return;                                                  // staggered by a perfect parry
-    const afterHit2 = (p.chain || 0) % 3 === 2 && now - (p.chainAt || 0) <= COMBO_WINDOW_MS + COMBO_SLACK_MS;   // the client's cooldown after chain hit 2 is 12 % shorter
+    const afterHit2 = ((p.chain || 0) % 3 === 1 || (p.chain || 0) % 3 === 2) && now - (p.chainAt || 0) <= COMBO_WINDOW_MS + COMBO_SLACK_MS;   // the client's cooldown after chain hit 2 is 12 % shorter
     if (now - p.lastSlash < MELEE.cooldown * p.bladeStats.cdMult * 1000 * (afterHit2 ? COMBO_HIT2_CD : 1) - SLASH_SLACK_MS) return;   // cooldown gate (client enforces the exact value)
     p.lastSlash = now;
     // contextual move: an uppercut is only believed shortly after the client reported sliding; 'slam' = an Air Dive started (the damage comes with the touchdown 'slam')
