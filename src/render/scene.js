@@ -46,18 +46,18 @@ import DISTRICT_MAP, { PALETTE, floorSlabs, rampSpan, boxSpan } from '../game/ma
 
 // ---- look tuning (everything the twilight mood depends on lives here) --------------------------------------------------------
 const TRIM_COLOR = 0x5b6577, TILE_M = 5, PANEL_M = 2.5;                    // cool dark steel coping trim; floor grid tile (metres); panel texture tile on boxes / ramps (metres)
-const SKY_STOPS = [[0, '#050811'], [0.58, '#12182b'], [0.86, '#2a1c2e'], [1, '#472228']];
-const FOG = { color: 0x261a29, near: 115, far: 380 };
-const SUN = { color: 0xdbeafe, intensity: 2.55, offset: [58, 42, 44] };
-const HEMI = { sky: 0x475a78, ground: 0x101522, intensity: 0.48 };
-const EXPOSURE = 0.96;                                                       // used only with the neutral tone mapper (hue-preserving highlight roll-off); see createScene
+const SKY_STOPS = [[0, '#03050a'], [0.55, '#0d1021'], [0.82, '#3d1522'], [1, '#8c2824']];
+const FOG = { color: 0x36141d, near: 95, far: 340 };
+const SUN = { color: 0xe0edff, intensity: 3.6, offset: [46, 38, 30] };
+const HEMI = { sky: 0x3b4d6b, ground: 0x090b12, intensity: 0.22 };
+const EXPOSURE = 1.25;                                                       // used only with the neutral tone mapper (hue-preserving highlight roll-off); see createScene
 const PAINT = { white: 0xf8fafc, crimson: 0xe04f3e, gold: 0xf59e0b, chev: 0xb45309 };   // painted accents: crimson-terracotta strips, saffron bands, deep-amber chevrons (they get a faint ember emissive at night)
 const SKYLINE = { count: 48, rMin: 135, rMax: 360, baseY: -140, topNear: -25, topFar: 150, wMin: 14, wMax: 40 };   // metres: ring of towers; the base sits far below the roof, tops climb with distance
 const STRIP_PROUD = 0.06;                                                   // band thickness along the face normal (half of it stands proud of the surface)
 
 // ---- atmosphere tuning (metres / seconds) -----------------------------------------------------------------------------------
 const ATMO = { motes: 64, embers: 26, radius: 45, height: 13, windX: 0.7, windZ: 0.3, emberHex: [0xff9e2c, 0xff4d38], moteHex: 0xaebbd1 };   // drifting air: 64 particles in a 2 x 45 m wide, 13 m tall column that follows the player
-const RIM = { color: 0xff8c42, intensity: 1.25, offset: [-40, 24, -30] };   // warm back-rim light, roughly opposite the moon (SUN.offset), no shadows
+const RIM = { color: 0xff6b2b, intensity: 2.6, offset: [-40, 22, -32] };
 const WINDOWS = { perTower: 6, span: 70, colors: [0xffc27a, 0xffb05a, 0xffe0a8, 0xff9a4a, 0xa8d4ff], gain: 0.9 };   // lit window strips: count per tower, vertical band under the roof line, palette (mostly warm, the odd cold one)
 const BEACON = { count: 8, period: 2.1, on: 0.28, radius: 1.8, haloMul: 3.4, hex: 0xff2a1e };   // aviation beacons: blink every `period` s, lit for `on` of the cycle
 const PIT_MIST = { layers: 8, depth: 16, rise: 0.045, top: 0.12, cool: 0x8aa0c4, warm: 0xd0803c, gain: 0.2 };   // pit mist: layers per hole, pit depth, cycles / s, lip height, bottom / top tint, additive strength
@@ -1055,7 +1055,7 @@ export function createPreviewRenderer(canvas, cosmetics) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setClearColor(0x000000, 0);
-  if (THREE.NeutralToneMapping !== undefined) { renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = EXPOSURE; }
+  if (THREE.ACESFilmicToneMapping !== undefined) { renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = EXPOSURE; }
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
   camera.position.set(0, 1.35, 5.6); camera.lookAt(0, 0.9, 0);
@@ -1097,7 +1097,7 @@ export function createScene() {
   renderer.shadowMap.enabled = true;
   // The neutral tone mapper (three r162+) rolls highlights off WITHOUT shifting hues, so the palette stays true. Older three builds simply skip it (the guard),
   // and EXPOSURE is the single knob to turn the whole image up or down.
-  if (THREE.NeutralToneMapping !== undefined) { renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = EXPOSURE; }
+  if (THREE.ACESFilmicToneMapping !== undefined) { renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = EXPOSURE; }
   document.body.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
