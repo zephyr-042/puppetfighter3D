@@ -97,20 +97,37 @@ const store = {                                                  // localStorage
 // SAMPLES: loadSamples() (called from unlock()) fetches + decodes the /sfx/ banks in the background; sample() plays one through the soft-clip sample bus. Every sword event tries its
 // sample bank first and drops back to the synth voice when the bank is still empty.
 function createAudio(toast) {                                   // toast(msg): optional HUD message callback (the [M] mute notice)
-  let ac = null, master = null, satIn = null, sampleIn = null, noiseBuf = null, pinkBuf = null, hissG = null, hissF = null, windG = null, windF = null, muted = false;
-  let stepTimer = 0, stepFoot = 0;                              // footsteps: seconds until the next boot-fall, and which foot lands next
+  let ac = null, master = null, satIn = null, sampleIn = null, noiseBuf = null, pinkBuf = null, hissG = null, hissF = null, windG = null, windF = null;
+  let muted = false, volume = 1;                                // volume 0..1 scales the master bus (base level 0.55)
   let samplesStarted = false;
+  const MASTER_BASE = 0.55;
+  // Base names of the recorded one-shots in /public/sfx (.ogg first, .wav as the fallback). Missing files are skipped and their bank keeps the synth voice.
+  // Several names per bank = round-robin variety; trim this list to the files you actually have.
+  const SFX_BANKS = {
+    swing: ['swing_1', 'swing_2'],
+    hit:   ['hit_1', 'hit_2'],
+    heavy: ['hit_heavy'],
+    parry: ['parry_1', 'parry_2'],
+    block: ['block_1', 'block_2'],
+    ring:  ['ring_1', 'ring_2'],
+  };
+
   const banks = { swing: [], hit: [], heavy: [], parry: [], block: [], ring: [] };   // decoded AudioBuffers, filled asynchronously by loadSamples()
-  const activeSwings = new Set();                               // gain nodes of the swing samples that are still playing (ducked by "impact space")
+  const activeSwings = new Map();                               // gain node -> start time (AudioContext s) of the swing samples still playing (ducked by "impact space")
   const AC = window.AudioContext || window.webkitAudioContext;
   // pitch / texture variation: every swing, hit and jump multiplies its frequencies by this, so two consecutive moves never sound identical
   const jitter = (amt = 0.06) => 1 + (Math.random() * 2 - 1) * amt;
+
+  function applyMaster() {
+    if (!master) return;
+    master.gain.setTargetAtTime(muted ? 0 : MASTER_BASE * volume, ac.currentTime, 0.03);
+  }
 
   function build() {
     if (ac || !AC) return;
     ac = new AC();
     const comp = ac.createDynamicsCompressor();
-    master = ac.createGain(); master.gain.value = muted ? 0 : 0.55;
+    master = ac.createGain(); master.gain.value = muted ? 0 : MASTER_BASE * volume;
     master.connect(comp); comp.connect(ac.destination);
     // shared soft-clip saturation bus: sounds routed here (sat = true) pass through a tanh WaveShaper, which adds warm, punchy analog grit to thumps and rings
     const shaper = ac.createWaveShaper(), n = 1024, curve = new Float32Array(n), drive = 2.4, norm = Math.tanh(drive);
@@ -118,12 +135,15 @@ function createAudio(toast) {                                   // toast(msg): o
     shaper.curve = curve; shaper.oversample = '2x';
     satIn = ac.createGain(); const satOut = ac.createGain(); satOut.gain.value = 0.85;
     satIn.connect(shaper); shaper.connect(satOut); satOut.connect(master);
-    // sample bus: a GENTLE tanh soft-clipper (drive 1.5, far milder than the synth bus) + a trim gain into the master, so several layered recorded steel clashes stay punchy and crisp without clipping
+    // sample bus: PRESENCE EQ (peaking +4.5 dB at 2400 Hz, Q 1.4) -> GENTLE tanh soft-clipper (drive 1.5) -> trim -> master.
+    // The EQ lifts the steel transient of the recorded clashes so it cuts through the mix; the clipper keeps several layered samples punchy without clipping.
+    const presence = ac.createBiquadFilter();
+    presence.type = 'peaking'; presence.frequency.value = 2400; presence.Q.value = 1.4; presence.gain.value = 4.5;
     const sShaper = ac.createWaveShaper(), sCurve = new Float32Array(n), sDrive = 1.5, sNorm = Math.tanh(sDrive);
     for (let i = 0; i < n; i++) sCurve[i] = Math.tanh(((i / (n - 1)) * 2 - 1) * sDrive) / sNorm;
     sShaper.curve = sCurve; sShaper.oversample = '2x';
     sampleIn = ac.createGain(); const sampleOut = ac.createGain(); sampleOut.gain.value = 0.9;
-    sampleIn.connect(sShaper); sShaper.connect(sampleOut); sampleOut.connect(master);
+    sampleIn.connect(presence); presence.connect(sShaper); sShaper.connect(sampleOut); sampleOut.connect(master);
     // two reusable 2 s noise buffers shared by every noise sound: white (clicks, grit, the loops) and pink (weighty bodies; Paul Kellet filter, normalised)
     noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
     const d = noiseBuf.getChannelData(0);
@@ -171,21 +191,28 @@ function createAudio(toast) {                                   // toast(msg): o
       }
     }
   }
+
   function unlock() {
     build();
-    loadSamples();
     if (ac && ac.state === 'suspended') ac.resume();
+    loadSamples();                                               // needs the context (decodeAudioData); runs once, in the background
     if (ac && ac.state === 'running') for (const ev of ['pointerdown', 'keydown']) window.removeEventListener(ev, unlock, true);
   }
   for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, unlock, true);
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'KeyM' || e.repeat || typingTarget(e)) return;
-    muted = !muted;
-    if (master) master.gain.setTargetAtTime(muted ? 0 : 0.55, ac.currentTime, 0.03);
+    setMuted(!muted);
     if (toast) toast(muted ? 'SOUND OFF  [M]' : 'SOUND ON  [M]');
   });
 
+  function setMuted(v) { muted = !!v; applyMaster(); }
+  function isMuted() { return muted; }
+  function setVolume(v) { volume = Math.max(0, Math.min(1, Number(v) || 0)); applyMaster(); }
+  function getVolume() { return volume; }
+
   const live = () => ac && ac.state === 'running' && !muted;
+  const ready = (bank) => banks[bank].length > 0;
+
   // ---- primitives. `when` = start delay (s). sat = route through the soft-clip saturation bus. ---------------------------------------------------------------------
   // oscillator with an exponential pitch sweep f0 -> f1 and a fast attack / exponential decay (used for sub drops and thumps, never as a bare blip)
   function tone(type, f0, f1, dur, gain, when = 0, sat = false) {
@@ -212,187 +239,144 @@ function createAudio(toast) {                                   // toast(msg): o
     mod.connect(mg); mg.connect(c.frequency); c.connect(g); g.connect(sat ? satIn : master);
     c.start(t0); mod.start(t0); c.stop(t0 + dur + 0.02); mod.stop(t0 + dur + 0.02);
   }
-  // recorded sample: plays a random buffer of `bank` at gain * rate (+- `jit` pitch jitter) through the soft-clip sample bus. Returns the voice's GainNode, or null when the bank has not loaded
-  // (the caller then plays the procedural voice instead).
-  function sample(bank, gain, rate = 1, jit = 0, when = 0) {
+  // recorded one-shot from a bank (random variant, +-4 % pitch jitter) through the presence EQ + soft-clipper sample bus.
+  // rate = playback rate (pitch + speed), dur > 0 = cut the sample after dur seconds with a short fade (used for the 0.14 s blade-draw), track = register as a swing for impact ducking.
+  // Returns false when the bank has no decoded buffer yet, so the caller can fall back to a synth voice.
+  function sample(bank, rate, gain, when = 0, dur = 0, track = false) {
     const list = banks[bank];
-    if (!list || !list.length || !sampleIn) return null;
-    const s = ac.createBufferSource(), g = ac.createGain();
-    s.buffer = list[(Math.random() * list.length) | 0];
-    s.playbackRate.value = rate * (jit ? jitter(jit) : 1);
-    g.gain.value = gain;
+    if (!list.length) return false;
+    const buf = list[Math.floor(Math.random() * list.length)];
+    const t0 = ac.currentTime + when, s = ac.createBufferSource(), g = ac.createGain();
+    s.buffer = buf; s.playbackRate.value = Math.max(0.1, rate * jitter(0.04));
+    g.gain.setValueAtTime(gain, t0);
+    if (dur > 0) { g.gain.setValueAtTime(gain, t0 + dur * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur); }
     s.connect(g); g.connect(sampleIn);
-    s.onended = () => { activeSwings.delete(g); try { g.disconnect(); } catch (e) { /* ignore */ } };
-    s.start(ac.currentTime + when);
-    return g;
-  }
-  // IMPACT SPACE: every swing sample that is still playing fades to 0 in 12 ms, so the incoming metal transient is not buried under the whoosh tail
-  function duckSwings() {
-    if (!activeSwings.size) return;
-    const now = ac.currentTime;
-    for (const g of activeSwings) {
-      g.gain.cancelScheduledValues(now);
-      g.gain.setValueAtTime(g.gain.value, now);
-      g.gain.linearRampToValueAtTime(0, now + 0.012);
+    s.start(t0);
+    if (dur > 0) s.stop(t0 + dur + 0.02);
+    if (track) {
+      activeSwings.set(g, t0);
+      s.onended = () => { activeSwings.delete(g); try { g.disconnect(); } catch (e) { /* ignore */ } };
     }
-    activeSwings.clear();
+    return true;
+  }
+  // "impact space": a landed hit cuts the tails of any swing whooshes that are already sounding, so the clash itself owns the moment
+  function duckSwings() {
+    const now = ac.currentTime;
+    for (const [g, t0] of activeSwings) {
+      if (t0 > now) continue;                                    // not started yet (another player's swing, still in its delay): leave it alone
+      g.gain.cancelScheduledValues(now);
+      g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), now);
+      g.gain.setTargetAtTime(0.0001, now, 0.04);
+    }
   }
   const crack = (gain, when = 0) => noise('highpass', 3500 * jitter(0.1), 9500, 0.7, 0.012, gain, when);                  // 12 ms transient crack
   const click = (f, gain, when = 0) => noise('bandpass', f * jitter(0.08), f * 0.6, 4, 0.02, gain, when);                // short mechanical latch click
   const thump = (f0, f1, dur, gain, when = 0) => tone('triangle', f0 * jitter(0.05), f1, dur, gain, when, true);         // saturated body thump
 
   // ---- shared move voices -------------------------------------------------------------------------------------------------------------------------------------
-  // heavy forged-steel swing. `p` = blade pitch (Cleaver 0.82 = deeper / heavier / longer, Fang 1.22 = sharper / shorter). Three layers, all tight and physical:
-  //   1. a saturated low-end air-displacement boom, 145 -> 42 Hz (Cleaver 120 -> 36 Hz, bigger; Fang 158 -> 42 Hz, smaller)
-  //   2. a dense low-mid pressure body (pink noise, 520 -> 240 Hz) so the boom has weight, plus a dry steel latch click as the blade cocks back
-  //   3. the singing forged steel: 1950 Hz + 3120 Hz inharmonic metal partials (scaled by the blade pitch), short and ringing, not a synth sweep
-  // The boom lands 90 ms after the click, so it hits as the whip starts through the middle of the arc.
-  // (procedural fallback: used while the swing sample bank is not loaded)
-  function swing(v, p) {
-    const j = jitter(0.05), heavy = p < 1, sharp = p > 1, d = 0.09;
-    const f0 = heavy ? 120 : sharp ? 158 : 145, f1 = heavy ? 36 : 42, dur = heavy ? 0.22 : sharp ? 0.1 : 0.16, g = heavy ? 0.72 : sharp ? 0.36 : 0.52;
-    click(heavy ? 1500 : 2100, 0.12 * v);                                                                              // steel latch as the blade cocks back
-    tone('sine', f0 * j, f1, dur, g * v, d, true);                                                                    // sub-whoosh boom
-    if (heavy) tone('sine', 72 * j, 30, 0.2, 0.3 * v, d + 0.01, true);                                                // the Cleaver pushes a lot more air
-    noise('bandpass', 520 * p * j, 240, 1.6, dur * 0.75, 0.3 * v, d, true, true);                                     // dense pressure body
-    const ring = sharp ? 0.2 : heavy ? 0.28 : 0.22, rg = (sharp ? 0.085 : heavy ? 0.045 : 0.06) * v;
-    fm(1950 * p * j, 2.756, 0.35, ring, rg, d + 0.012, true);                                                         // singing steel, 1950 Hz
-    fm(3120 * p * j, 1.52, 0.3, ring * 0.8, rg * 0.7, d + 0.016);                                                     // singing steel, 3120 Hz
+  // 3-STAGE BLADE CHOREOGRAPHY. `p` = blade pitch (Cleaver 0.82 = deeper / heavier, Fang 1.22 = sharper / faster), `comboStep` = 1 / 2 / 3 (the 3rd hit of a chain is the finisher).
+  //   A  t = 0         windup blade DRAW: a short high metallic ring + a rising shimmer, the steel charging as the blade cocks back
+  //   B  t = delay     the cleave: whoosh sample + a resonant FM blade-sing + a low air-displacement thump, timed to the whip-sweep (the pullback is 0.14 s; a chained swing starts mid-motion: 0.035 s)
+  //   B+ comboStep 3   deeper sub-whoosh + a brighter ring shimmer on top
+  function swing(v, p, comboStep = 1) {
+    const j = jitter(), heavy = p < 1, sharp = p > 1, delay = comboStep >= 2 ? 0.035 : 0.14;
+    // ---- Stage A: windup draw
+    if (!sample('ring', 1.38 * p, 0.14 * v, 0, 0.14)) fm(2350 * p * j, 2.756, 0.8, 0.14, 0.04 * v, 0, true);           // (synth stand-in while the ring sample is missing)
+    noise('bandpass', 2200 * p * j, 7000 * p, 6, 0.14, 0.05 * v);                                                          // rising filtered shimmer
+    // ---- Stage B: delayed cleave
+    if (!sample('swing', 0.92 * p, 0.68 * v, delay, 0, true)) {                                                          // synth whoosh when no swing sample is decoded
+      const dur = heavy ? 0.23 : sharp ? 0.12 : 0.17;
+      noise('bandpass', 700 * p * j, 2800 * p * j, 2.8, dur, 0.55 * v, delay, false, true);
+      noise('highpass', 2400 * p, 7000 * p, 0.8, dur * 0.6, 0.05 * v, delay + 0.02);
+    }
+    fm(1850 * p * j, 2.756, 1.3, 0.22, 0.055 * v, delay, true);                                                            // the blade itself SINGS through the air
+    tone('sine', 135 * p * j, 36, 0.16, 0.36 * v, delay, true);                                                            // air-displacement thump: physical weight
+    // ---- Stage B+: combo finisher
+    if (comboStep === 3) {
+      if (!sample('swing', 0.72, 0.45 * v, delay, 0, true)) noise('bandpass', 380 * j, 1500, 2.4, 0.26, 0.40 * v, delay, false, true);   // deeper sub-whoosh
+      if (!sample('ring', 1.0 * p, 0.24 * v, delay)) fm(2700 * p * j, 2.756, 1.1, 0.2, 0.07 * v, delay, true);                          // brighter ring shimmer
+    }
   }
-  // heavy concrete push-off (jumps, wall-kicks): a 115 -> 30 Hz punch + a heel body thump + a stone crunch (bandpassed pink noise + two grit ticks) + a faint plate clink
-  function pushoff(v, w = 0) {
-    const j = jitter(0.05);
-    tone('sine', 115 * j, 30, 0.14, 0.55 * v, w, true);
-    thump(150 * j, 52, 0.07, 0.16 * v, w);
-    noise('bandpass', 1500 * j, 420, 1.2, 0.07, 0.24 * v, w + 0.004, true, true);
-    noise('highpass', 2800 * j, 6000, 0.8, 0.03, 0.08 * v, w + 0.012);
-    fm(2100 * jitter(0.08), 2.756, 0.8, 0.05, 0.03 * v, w + 0.02);
-  }
-  // one armoured boot-fall on stone: a tight heel thud 95 -> 36 Hz + a grit scuff + a plate clink (alternating feet are tuned a little apart)
-  function bootStep(v) {
-    const j = jitter(0.06), side = (stepFoot ^= 1) ? 1 : 0.92;
-    tone('sine', 95 * j * side, 36, 0.09, 0.34 * v, 0, true);
-    noise('lowpass', 1800, 300, 0.8, 0.05, 0.12 * v, 0, true, true);
-    noise('highpass', 3200, 6500, 1, 0.025, 0.05 * v, 0.004);
-    fm((2300 + (stepFoot ? 260 : 0)) * jitter(0.08), 2.756, 0.9, 0.05, 0.035 * v, 0.014);
-  }
-    // normal blade hit: crisp, tight forged-steel strike from the same harmonic family as clang (180 ms steel ring + dry chest punch)
-  // (procedural fallback: used while the hit sample bank is not loaded)
+  // CLASH on armour: recorded steel hit + crisp metallic edge-ring + tight chest punch. Without the sample the full synth body (crack, thump, pink noise) takes over.
   function armorHit(v) {
+    const j = jitter(0.07);
+    duckSwings();
+    if (!sample('hit', 1, 0.85 * v)) {
+      crack(0.20 * v); thump(190 * j, 60, 0.07, 0.10 * v);
+      noise('lowpass', 2400, 260, 0.8, 0.12, 0.10 + 0.08 * v, 0, true, true);                                              // pink body noise
+    }
+    fm(1620 * jitter(0.08), 2.756, 1.7, 0.18, 0.07 * v, 0, true);                                                          // metallic edge-ring
+    tone('sine', 128 * j, 30, 0.14, 0.48 * v, 0, true);                                                                    // chest-impact punch
+  }
+  // LETHAL full-speed hit: heavy recorded impact + ring shimmer + a deep sub-harmonic drop (synth crack / body / ring layers stand in for missing samples)
+  function lethalHit(v) {
     const j = jitter(0.05);
-    crack(0.24 * v);
-    tone('sine', 135 * j, 32, 0.14, 0.42 + 0.12 * v, 0, true); thump(195 * j, 62, 0.07, 0.14 * v);
-    fm(1580 * j, 2.756, 1.85, 0.19, (0.09 + 0.04 * v), 0.003, true);
-    fm(2420 * j, 1.52, 1.35, 0.15, (0.06 + 0.03 * v), 0.006, true);
-    noise('lowpass', 2200, 320, 0.8, 0.08, 0.09 + 0.05 * v, 0, true, true);
+    duckSwings();
+    if (!sample('heavy', 1, 0.95 * v)) {
+      crack(0.26 * v); thump(160 * j, 44, 0.14, 0.32 * v);
+      noise('lowpass', 2200, 90, 0.8, 0.4, 0.30 * v, 0, true, true);
+      fm(1650 * jitter(0.08), 2.756, 2.2, 0.38, 0.10 * v, 0.004, true); fm(2480 * jitter(0.08), 1.52, 1.6, 0.3, 0.07 * v, 0.008, true);
+    }
+    if (!sample('ring', 0.9, 0.35 * v, 0.004)) fm(3700, 2.756, 1.2, 0.2, 0.04 * v, 0.012);
+    tone('sine', 88 * j, 26, 0.48, 0.65 * v, 0, true);                                                                     // deep sub-harmonic drop
   }
-  // heavy / lethal blow, perfect-parry clang and guard block: the procedural voices (fallbacks for the sample versions in SFX below)
-  function lethalSynth(v) {
-    const j = jitter(0.05);
-    crack(0.26 * v); tone('sine', 95 * j, 28, 0.5, 0.60 * v, 0, true); thump(160 * j, 44, 0.14, 0.32 * v);
-    noise('lowpass', 2200, 90, 0.8, 0.4, 0.30 * v, 0, true, true);
-    fm(1650 * jitter(0.08), 2.756, 2.2, 0.42, 0.12 * v, 0.004, true); fm(2480 * jitter(0.08), 1.52, 1.6, 0.34, 0.09 * v, 0.008, true); fm(3700, 2.756, 1.2, 0.24, 0.05 * v, 0.012);
-  }
-  function clangSynth(v) {
-    const j = jitter(0.04);
-    crack(0.28 * v); tone('sine', 95, 28, 0.45, 0.45 * v, 0, true); thump(170, 50, 0.1, 0.24 * v);
-    fm(1720 * j, 2.756, 2.0, 0.42, 0.13 * v, 0.003, true); fm(2650 * j, 1.52, 1.5, 0.36, 0.09 * v, 0.006, true); fm(3910 * j, 2.756, 1.1, 0.32, 0.06 * v, 0.009); fm(980 * j, 2.756, 1.6, 0.28, 0.07 * v, 0.003, true);
-  }
-  function blockSynth(v) {                                                                                             // guard block: lower-pitched deflected steel clang from the same harmonic family
-    const j = jitter(0.05);
-    crack(0.18 * v); tone('sine', 125, 30, 0.16, 0.36 * v, 0, true); thump(155, 48, 0.08, 0.2 * v);
-    fm(1260 * j, 2.756, 1.7, 0.24, 0.10 * v, 0.003, true); fm(1920 * j, 1.52, 1.3, 0.19, 0.07 * v, 0.006, true);
-  }
-
 
   const SFX = {
-    // ---- movement foley: heavy knight boots on stone
-    jump(v = 1) { pushoff(v); },                                                                                         // concrete push-off slam
-    airjump(v = 1) { pushoff(0.65 * v); click(2000, 0.1 * v, 0.01); },                                                   // lighter armoured shove
-    kick(v = 1) { pushoff(v); click(2200, 0.12 * v, 0.01); },                                                            // wall-kick: push-off + plate latch
-    attach(v = 1) { click(1700, 0.18 * v); thump(105, 52, 0.09, 0.22 * v); },                                            // gauntlet latch on the wall
-    dash(v = 1) { pushoff(0.8 * v); noise('bandpass', 700 * jitter(), 300, 1.2, 0.1, 0.2 * v, 0.01, false, true); },     // boot drive + scrape
-    grapple(v = 1) { click(2600, 0.22 * v); noise('bandpass', 1500 * jitter(), 5000, 3, 0.08, 0.12 * v, 0.015);
-                fm(2900 * jitter(0.05), 2.756, 1.0, 0.06, 0.04 * v, 0.02); thump(110, 56, 0.08, 0.16 * v, 0.01); },
-    step(v = 1) { bootStep(v); },                                                                                        // one stride of armoured boots
-    land(v = 1) { const j = jitter(0.05);                                                                                // landing: the push-off slam, scaled by the fall (v)
-                tone('sine', 115 * j, 30, 0.2, 0.62 * v, 0, true); thump(160 * j, 48, 0.1, 0.22 * v);
-                noise('bandpass', 1400 * j, 380, 1.2, 0.09, 0.3 * v, 0.004, true, true);
-                for (let i = 0; i < 3; i++) noise('highpass', 2600 + Math.random() * 2400, 700, 1, 0.025, 0.1 * v, 0.012 + Math.random() * 0.06);
-                fm(2000 * jitter(0.08), 2.756, 0.9, 0.06, 0.04 * v, 0.02); },
-    // ---- melee swings: forged steel cutting air
-    // slash: a random swing sample pitched by the blade (0.84 Heavy Cleaver / 1.0 Cyber Katana / 1.22 Twin Fang, +-6 % jitter). `p` = the blade pitch from bladePitch() (< 1 Cleaver, > 1 Fang).
-    // The combo-3 finisher adds a quiet ring shimmer stinger. The swing's gain node is tracked so an incoming impact can duck it. Falls back to the synth swing while the bank is empty.
-    slash(v, p = 1, combo = 1) {
-      const rate = p < 1 ? 0.84 : p > 1 ? 1.22 : 1.0;
-      const g = sample('swing', 0.9 * v, rate, 0.06);
-      if (!g) { swing(v, p); return; }
-      activeSwings.add(g);
-      if (combo === 3) sample('ring', 0.22, 1.15, 0, 0.04);                                                              // power-finisher shimmer
+    // ---- movement foley: grounded mechanical / hydraulic air bursts, no chirps
+    jump(v = 1) { const j = jitter(); noise('bandpass', 600 * j, 1800 * j, 1.5, 0.09, 0.28 * v, 0, false, true); thump(120, 58, 0.09, 0.22 * v); },                          // hydraulic push + low thud
+    airjump(v = 1) { const j = jitter(); noise('bandpass', 1100 * j, 3600 * j, 1.8, 0.1, 0.30 * v); noise('highpass', 3000, 8000, 0.8, 0.05, 0.10 * v, 0.03); thump(95, 50, 0.07, 0.14 * v); },   // pneumatic burst
+    kick(v = 1) { const j = jitter(); noise('bandpass', 900 * j, 2600 * j, 1.8, 0.11, 0.30 * v, 0, false, true); thump(140, 55, 0.1, 0.26 * v); click(2200, 0.10 * v, 0.01); },        // wall-kick: air burst + thud + latch
+    attach(v = 1) { click(1700, 0.18 * v); thump(105, 52, 0.09, 0.22 * v); },                                                                                                     // magnetic wall latch
+    dash(v = 1) { const j = jitter(); noise('bandpass', 400 * j, 3400 * j, 1.4, 0.24, 0.40 * v, 0, false, true); noise('highpass', 2500, 7500, 0.8, 0.12, 0.08 * v, 0.04); thump(125, 52, 0.12, 0.22 * v); },   // thruster air burst
+    grapple(v = 1) { click(2600, 0.22 * v); noise('bandpass', 1500 * jitter(), 7000, 4, 0.13, 0.20 * v, 0.015);               // crisp latch click + wire zip
+                fm(2900 * jitter(0.05), 2.756, 1.2, 0.07, 0.04 * v, 0.02); thump(110, 56, 0.08, 0.16 * v, 0.01); },
+    // ---- melee swings. arg = the blade pitch (number, as before) OR { pitch, combo } to also pick the combo step (1 / 2 / 3)
+    slash(v, arg) {
+      const o = arg && typeof arg === 'object' ? arg : { pitch: arg };
+      swing(v, o.pitch || 1, o.combo || 1);
     },
-    uppercut(v) { const j = jitter(0.05);                                                                                // rising heavy blade: boom + singing steel
-                click(2000, 0.12 * v);
-                tone('sine', 130 * j, 40, 0.18, 0.5 * v, 0.07, true); noise('bandpass', 420 * j, 900, 1.8, 0.14, 0.26 * v, 0.07, true, true);
-                fm(1950 * j, 2.756, 0.35, 0.22, 0.06 * v, 0.085, true); fm(3120 * j, 1.52, 0.3, 0.18, 0.04 * v, 0.09); },
-    dive(v)   { const j = jitter(0.05);                                                                                  // armoured body dropping: descending low-mid rush, no whistle
-                tone('sine', 150 * j, 44, 0.4, 0.45 * v, 0, true); noise('lowpass', 1500 * j, 220, 1.0, 0.3, 0.3 * v, 0, true, true);
-                fm(1950 * j, 2.756, 0.3, 0.18, 0.04 * v, 0.03, true); },
-    // ---- hits: dry iron on plate
-    // impact: a random hit sample (+-7 % jitter) + a tight 135 -> 32 Hz chest thump (0.11 s). Falls back to the synth armorHit.
-    impact(v) {
-      if (sample('hit', 0.9 * v, 1, 0.07)) tone('sine', 135 * jitter(0.05), 32, 0.11, 0.3 + 0.1 * v, 0, true);
-      else armorHit(v);
-    },
-    // lethal (>= 60 damage, the combo-3 finisher or a KO): hit_heavy + a deep 90 -> 28 Hz sub-harmonic drop (0.45 s)
-    lethal(v) {
-      if (sample('heavy', 1.0 * v, 1, 0.04)) tone('sine', 90 * jitter(0.04), 28, 0.45, 0.6 * v, 0, true);
-      else lethalSynth(v);
-    },
-    // Phase-Dodge: armour shifting out of the cut (a dull pressure thump + plate scrape, no air snap)
-    phase(v = 1) { noise('bandpass', 900, 380, 1.2, 0.09, 0.24 * v, 0, false, true); click(3000, 0.1 * v); thump(110, 55, 0.08, 0.14 * v, 0.01); },
+    uppercut(v) { const j = jitter();                                                                                     // tight rising wind-shear 280 -> 1400 Hz + metallic unsheathe shimmer
+                sample('swing', 1.12, 0.5 * v, 0.02, 0, true);
+                noise('bandpass', 280 * j, 1400 * j, 2.8, 0.3, 0.55 * v, 0, false, true); noise('highpass', 1800, 6500, 0.8, 0.14, 0.06 * v, 0.05);
+                noise('bandpass', 3200 * j, 5200, 6, 0.11, 0.10 * v, 0.07); fm(3300 * j, 2.756, 1.2, 0.18, 0.045 * v, 0.07); thump(150, 52, 0.13, 0.13 * v); },
+    dive(v)   { const j = jitter();                                                                                       // descending air rush + rumble as the dive starts
+                sample('swing', 0.7, 0.45 * v, 0, 0, true);
+                noise('bandpass', 1800 * j, 300, 2.8, 0.55, 0.52 * v, 0, false, true); noise('highpass', 2000, 800, 0.8, 0.4, 0.05 * v);
+                tone('triangle', 150 * j, 48, 0.4, 0.14 * v, 0.05, true); },
+    // ---- hits
+    impact(v) { armorHit(v); },
+    lethal(v) { lethalHit(v); },
+    // Phase-Dodge: pneumatic air-snap
+    phase(v = 1) { noise('highpass', 5200, 1200, 1.0, 0.1, 0.30 * v); noise('bandpass', 5000, 900, 2.8, 0.2, 0.34 * v, 0.005, false, true); click(3000, 0.10 * v); thump(110, 55, 0.08, 0.12 * v, 0.01); },
     // Air-dive touchdown: deep sub-bass punch + concrete crackle
-    slam(v)   { tone('sine', 110, 32, 0.4, 0.6 * v, 0, true); tone('sine', 62, 28, 0.32, 0.28 * v, 0.02, true); noise('lowpass', 2400, 110, 0.8, 0.28, 0.36 * v, 0, true, true); thump(240, 48, 0.2, 0.2 * v);
-                for (let i = 0; i < 6; i++) noise('bandpass', 2500 + Math.random() * 3200, 700, 3, 0.03, 0.14 * v, 0.04 + Math.random() * 0.2); },
-    // ---- guard (dry and short)
-    parry(v)  { click(1800, 0.2 * v); thump(120, 60, 0.08, 0.14 * v); noise('bandpass', 1200, 600, 2, 0.05, 0.14 * v, 0.01, false, true); },                          // guard raised: dry plate latch
-    // clang (Perfect Parry): a random parry sample + a subtle ring shimmer + a 95 -> 28 Hz sub-harmonic punch. Falls back to the synth clang.
-    clang(v)  {
-      if (sample('parry', 0.95 * v, 1, 0.04)) { sample('ring', 0.25 * v, 1, 0.03, 0.005); tone('sine', 95, 28, 0.3, 0.45 * v, 0, true); }
-      else clangSynth(v);
-    },
-    // block (regular guard): a random block sample at 0.94 rate = heavy deflected steel, without the bright parry shimmer. Falls back to the synth block.
-    block(v)  {
-      if (!sample('block', 0.95 * v, 0.94, 0.03)) blockSynth(v);
-    },
-    hurt(v)   { tone('sine', 125, 34, 0.1, 0.36 * v, 0, true); noise('lowpass', 1400, 200, 0.7, 0.09, 0.2 * v, 0, true, true); crack(0.1 * v); },                    // you got hit
-    ko(v)     { tone('sine', 105, 28, 0.28, 0.5 * v, 0, true); noise('lowpass', 3000, 160, 0.8, 0.2, 0.26 * v, 0, true, true); crack(0.2 * v); fm(1500, 2.756, 1.6, 0.14, 0.07 * v, 0.02, true); }
+    slam(v)   { duckSwings();
+                tone('sine', 110, 32, 0.65, 0.60 * v, 0, true); tone('sine', 62, 28, 0.5, 0.28 * v, 0.02, true); noise('lowpass', 2400, 110, 0.8, 0.5, 0.36 * v, 0, true, true); thump(240, 48, 0.3, 0.20 * v);
+                for (let i = 0; i < 6; i++) noise('bandpass', 2500 + Math.random() * 3200, 700, 3, 0.03, 0.14 * v, 0.04 + Math.random() * 0.26); },
+    // ---- guard
+    parry(v)  { noise('bandpass', 1200, 3800, 2.8, 0.1, 0.30 * v, 0, false, true); click(2400, 0.14 * v, 0.03); thump(120, 60, 0.08, 0.10 * v); },                                    // guard raised: air swish + latch
+    clang(v)  { const j = jitter(0.04);                                                                                   // perfect parry: sub impact 95 -> 28 Hz + 380 ms shimmering steel resonance
+                duckSwings();
+                sample('parry', 1, 0.8 * v);
+                crack(0.28 * v); tone('sine', 95, 28, 0.45, 0.45 * v, 0, true); thump(170, 50, 0.1, 0.24 * v);
+                fm(1720 * j, 2.756, 2.0, 0.38, 0.11 * v, 0.003, true); fm(2650 * j, 1.52, 1.5, 0.34, 0.08 * v, 0.006, true); fm(3910 * j, 2.756, 1.1, 0.3, 0.05 * v, 0.009); fm(980 * j, 2.756, 1.6, 0.25, 0.06 * v, 0.003, true); },
+    block(v)  { duckSwings();
+                sample('block', 1, 0.7 * v);
+                crack(0.12 * v); thump(150, 48, 0.1, 0.24 * v); fm(900 * jitter(0.06), 2.756, 1.4, 0.14, 0.07 * v, 0.004, true); noise('bandpass', 2400, 1200, 1.2, 0.08, 0.10 * v); },   // duller block
+    hurt(v)   { thump(125, 40, 0.2, 0.34 * v); noise('lowpass', 1400, 200, 0.7, 0.2, 0.2 * v, 0, true, true); crack(0.08 * v); },                                                    // you got hit
+    ko(v)     { tone('sine', 110, 28, 0.6, 0.45 * v, 0, true); noise('lowpass', 3000, 160, 0.8, 0.5, 0.26 * v, 0, true, true); crack(0.2 * v); fm(1500, 2.756, 1.8, 0.4, 0.07 * v, 0.02, true); }
   };
-  const DUCKERS = new Set(['impact', 'lethal', 'clang', 'block']);                                                       // events that open "impact space": they duck any swing still playing
-  // arg / arg2: optional extras (for 'slash': the blade pitch, then the combo step)
-  function play(name, vol = 1, arg, arg2) {
-    if (!live() || !SFX[name]) return;
-    if (DUCKERS.has(name)) duckSwings();
-    SFX[name](Math.max(0.05, Math.min(1, vol)), arg, arg2);
-  }
+  function play(name, vol = 1, arg) { if (live() && SFX[name]) SFX[name](Math.max(0.05, Math.min(1, vol)), arg); }   // arg: optional extra (the blade pitch for 'slash', or { pitch, combo })
 
-  // per-frame loops + footsteps. speed in old units / s, `sliding` = grounded slide, `grounded` = standing on the floor, dt = frame seconds.
-  // Wind starts at 450 and is full at 850 units / s; the scrape follows the slide speed. Footsteps (stepTimer) pace themselves with the ground speed: ~0.44 s apart at a crawl, ~0.25 s at a full run.
-  function setMotion(speed, sliding, grounded = false, dt = 0) {
+  // per-frame loops. speed in old units / s, `sliding` = grounded slide. Wind starts at 450 and is full at 850 units / s; hiss follows the slide speed.
+  function setMotion(speed, sliding) {
     if (!ac || !windG) return;
     const now = ac.currentTime, on = live();
     const w = on ? Math.pow(Math.max(0, Math.min(1, (speed - 450) / 400)), 1.3) : 0;
-    windG.gain.setTargetAtTime(w * 0.045, now, 0.08); windF.frequency.setTargetAtTime(220 + 750 * w, now, 0.1);
+    windG.gain.setTargetAtTime(w * 0.16, now, 0.08); windF.frequency.setTargetAtTime(350 + 1700 * w, now, 0.1);
     const h = on && sliding ? Math.max(0.15, Math.min(1, speed / 700)) : 0;
     hissG.gain.setTargetAtTime(h * 0.12, now, 0.05); hissF.frequency.setTargetAtTime(2200 + 1800 * h, now, 0.08);
-    if (!(on && grounded && !sliding && speed > 90)) { stepTimer = Math.min(stepTimer, 0.08); return; }   // (the first stride lands quickly after you start running)
-    stepTimer -= dt;
-    if (stepTimer <= 0) {
-      const f = Math.max(0, Math.min(1, (speed - 90) / 220));
-      stepTimer = 0.44 - 0.19 * f;
-      bootStep(0.45 + 0.45 * f);
-    }
   }
-  return { play, setMotion };
+  return { unlock, setMuted, isMuted, setVolume, getVolume, setMotion, play };
 }
 
 async function boot() {
