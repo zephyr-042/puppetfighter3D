@@ -49,7 +49,7 @@ const SKYLINE = { count: 48, rMin: 135, rMax: 360, baseY: -140, topNear: -25, to
 const STRIP_PROUD = 0.06;                                                   // band thickness along the face normal (half of it stands proud of the surface)
 
 // ---- wet floor / obsidian tuning ---------------------------------------------------------------------------------------------
-const WET = { puddle: 0.12, damp: 0.68, metal: 0.35, env: 1.5, rtile: 15 };   // roughness in puddles / on damp stone, floor metalness, floor env-reflection strength, roughness-map tile (m)
+const WET = { puddle: 0.28, damp: 0.48, metal: 0.28, env: 0.48, rtile: 15 };  // smooth rain-damp slate sheen without sharp stain blobs
 const ARCH_ENV = 0.95;                                                      // env-reflection strength on the dark architecture
 const CAP = { over: 0.04, th: 0.09, lift: 0.006, w: 0.22, slabBelow: 0.45 };   // coping: outward overhang, thickness, lift above the top face, frame width, boxes thinner than this (half size) get a full cap
 const HALO = { opacity: 0.28, amber: 0xff8a2a, crimson: 0xff2a3a };         // additive light-bleed quads
@@ -62,7 +62,7 @@ const SEA = { count: 48, perimeter: 32, margin: 95, yMin: -22, yMax: -4, ceil: -
 
 // ---- atmosphere tuning (metres / seconds) -----------------------------------------------------------------------------------
 const ATMO = { motes: 64, embers: 26, radius: 45, height: 13, windX: 0.7, windZ: 0.3, emberHex: [0xff9e2c, 0xff4d38], moteHex: 0xaebbd1 };   // drifting air: 64 particles in a 2 x 45 m wide, 13 m tall column that follows the player
-const RIM = { color: 0xff6b2b, intensity: 3.0, offset: [-40, 22, -32] };
+const RIM = { color: 0xff7b38, intensity: 1.55, offset: [-40, 22, -32] };
 const WINDOWS = { perTower: 6, span: 70, colors: [0xffc27a, 0xffb05a, 0xffe0a8, 0xff9a4a, 0xa8d4ff], gain: 0.9 };   // lit window strips: count per tower, vertical band under the roof line, palette (mostly warm, the odd cold one)
 const BEACON = { count: 8, period: 2.1, on: 0.28, radius: 1.8, haloMul: 3.4, hex: 0xff2a1e };   // aviation beacons: blink every `period` s, lit for `on` of the cycle
 const PIT_MIST = { layers: 8, depth: 16, rise: 0.045, top: 0.12, cool: 0x8aa0c4, warm: 0xd0803c, gain: 0.2 };   // pit mist: layers per hole, pit depth, cycles / s, lip height, bottom / top tint, additive strength
@@ -836,7 +836,7 @@ function createPuppet(scene, cosmetics, fxApi) {
   const sg = getShared(), wg = getWings();
   const cos0 = sanitizeCosmetics(cosmetics), bp0 = getBody(cos0.body), bg0 = getBlade(cos0.blade);
   const total = m(PUPPET.height);
-  const armor = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.16, roughness: 0.48, metalness: 0.0 });
+  const armor = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.02, roughness: 0.38, metalness: 0.45, envMap: ENV_MAP, envMapIntensity: 0.6 });
   const inner = new THREE.MeshStandardMaterial({ color: 0x0b0d12, emissive: 0xffffff, emissiveIntensity: INNER_EMISSIVE, roughness: 0.55, metalness: 0.2 });   // dark inner core with a soft energy tint, seen through the plate gaps
   const core = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: CORE_EMISSIVE, roughness: 0.3, metalness: 0.1 });
   const bladeMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xffffff, emissiveIntensity: BLADE_EMISSIVE, roughness: 0.3, metalness: 0.1 });
@@ -1289,8 +1289,12 @@ export function createScene() {
   } catch (e) { ENV_MAP = null; }
 
   const scene = new THREE.Scene();
-  scene.background = makeSkyTexture();                              // painted stormy sunset (screen-space image)
+  scene.background = new THREE.Color(FOG.color);
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 32, 20), new THREE.MeshBasicMaterial({ map: makeSkyTexture(), side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }));
+  skyDome.frustumCulled = false; skyDome.renderOrder = -10;
+  scene.add(skyDome);                                               // 3D world-locked sky dome: sun flare and rays stay anchored on the horizon when you look around or down
   scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);          // restores full visibility for the lit skyscrapers and beacons
+
 
   // far = 640 m: the roof is 110 m x 75 m, but the skyline ring reaches 360 m from the centre (+ tower size, + the player standing near the roof edge)
   // (CAM.fov is read here, so the FOV the lobby slider saved before createScene() is already in effect)
@@ -2166,7 +2170,7 @@ export function createScene() {
     if (lanternMat) lanternMat.color.setHex(LANTERN.hex).multiplyScalar(1.15 * (0.85 + 0.15 * Math.sin(atmoT * 0.9)));   // the lanterns breathe, barely
   }
 
-  function update(dt) { for (const pu of puppets) pu.update(dt); updateShocks(dt); updateSparks(dt); updateDust(dt); updateWaves(dt); updateAtmosphere(dt); }
+  function update(dt) { skyDome.position.copy(camera.position); for (const pu of puppets) pu.update(dt); updateShocks(dt); updateSparks(dt); updateDust(dt); updateWaves(dt); updateAtmosphere(dt); }
 
   return { renderer, scene, camera, addPuppet, update, spawnShockwave, spawnSparks, spawnDust, spawnClashWave, setItMarker, setFocus, setGrapple };
 }
