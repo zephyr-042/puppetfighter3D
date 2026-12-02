@@ -7,57 +7,62 @@
 //   chassis  LAYERED GHOST-STYLE SHELLS on all three: a dark inner core (emissive energy tint) wrapped by SEPARATED outer armour plates floating ~0.035 m off it, so glowing seams show in every gap.
 //            monolith = "Hex Monolith" | interceptor = "Aero Spindle" | pod = "Vanguard Pod"
 //   blade    katana = "Cyber Katana" | cleaver = "Heavy Cleaver" | fang = "Twin Fang"
-//   trail    aura = "Edge Surge": a translucent plasma SHEATH sculpted to each blade's own edge; it ignites hilt -> tip and thickens outward as speed climbs 300 -> 760 (the blade mesh is NEVER scaled)
-//            wings = "Thor Helmet Wings": winged temple crests; compact metal fins below 380 u/s, 3 layered plasma feathers fan out and grow 0.22 -> 0.85 m over 400 -> 760
-//            dual = "Dual-Blade Overdrive": a second plasma blade ignites out of a pommel emitter ring 0.36 m behind the grip
+//   trail    aura = "Edge Surge" (plasma sheath hugging the blade edge) | wings = "Thor Helmet Wings" | dual = "Dual-Blade Overdrive"
 //   SWING TELEGRAPH: the first SLASH.p0 of the swing is a visible PULLBACK (blade cocks back / up, edge flares, star-shaped GLINT); then the cleave sweeps forward.
 //   color = armour tint, glow = energy colour (blade, core rings, trails)
-// TENGEN-VS-GYUTARO PASS (visual only; timing, hitboxes and physics are untouched):
-//   LOOK    dark twilight rooftop: deep indigo -> slate sky, cold moonlight, twilight mist, dark stone floor / slate architecture, ember-warm painted accents. Glowing blades, ember sparks and arcs pop against it.
-//   ARC     the slash crescent is a razor-bright FIVE-TONE ribbon, 1.35 m wide at its fullest (incandescent white-hot cutting edge over a saturated glow body that cools through amber to a crimson wake),
-//           additive on the dark scene.
-//   TIP     while the cleave is live (SLASH.p0 .. SLASH.p1) a dense stream of ember sparks (one every TIP_SPARK_DT = 5 ms) is shed straight off the sweeping blade tip (pooled, through the same 1-draw-call spark mesh).
-//   WEIGHT  the forward sweep is a WHIP-AND-STOP (double smoothstep: slow load, violent acceleration through the middle of the arc, hard stop), then the blade HOLDS at -ARC_HALF for
-//           SLASH.hold with a small shudder before gliding home, so it reads as heavy forged steel. The total swing time is unchanged (the hold eats into the recovery).
-//   RECOIL  puppet.flashHit(color, kx, kz) also snaps the pod back along the knockback (or backwards) for 120 ms (up to 0.3 rad about the feet).
-//   DUST    spawnDust(pos, count): ONE pooled InstancedMesh of 40 dust / ember puffs for landings, push-offs, wall-kicks and dashes.
-// ATMOSPHERE PASS (visual only; 4 extra draw calls + 1 light, no new shadow casters, shadow map stays 1024):
-//   AIR      ONE InstancedMesh of 64 drifting particles (26 rising amber / crimson embers + 38 pale wind motes) that follow setFocus() and wrap seamlessly inside a 45 m half-extent volume
-//            (they fade out toward the wrap edge and the top / bottom of the air column, so nothing ever pops).
-//   CITY     the 48-tower skyline gains ONE InstancedMesh of warm lit window / architectural light strips (fogged, so they melt into the mist) and ONE InstancedMesh of blinking red aviation
-//            beacons (core + halo) on the 8 tallest towers.
-//   PITS     slow-rising translucent mist layers (ONE InstancedMesh) inside every skylight ring-out pit (map.holes), warm near the bottom, cool at the lip.
-//   LANTERNS thin warm amber edge lights (ONE InstancedMesh, breathing slowly) along the Central Duel Deck, the Skybridge undersides and the Story 3 Sky-Citadel, plus a soft warm back-rim
-//            DirectionalLight (castShadow = false) opposite the moonlight so pods and edges pop from the background.
+// TENGEN-VS-GYUTARO PASS (visual only): whip-and-stop slash sweep, five-tone additive slash arc, ember tip sparks, knockback recoil (flashHit), pooled dust puffs (spawnDust).
+// ATMOSPHERE PASS (visual only): drifting embers + wind motes that follow setFocus(), lit skyline windows + blinking aviation beacons, rising pit mist, breathing amber lanterns, warm back-rim light, rooftop haze.
+// OBSIDIAN RAIN PASS (visual only; this file only; shadow map stays 1024; every new layer is ONE draw call, zero post-processing):
+//   WET FLOOR   makeFloorTextures(): a dark wet-slate COLOUR map (#141923, crisp expansion seams, fine aggregate) + a matching ROUGHNESS map (puddles ~0.12, damp stone ~0.68, own 15 m tile so the
+//               puddles do not repeat every 5 m), metalness 0.35. A tiny one-off PMREM environment (makeEnvTexture: blazing amber flare on the rim-light side, cold moon spot, cyan / crimson city
+//               specks, warm cloud sea) is baked ONCE at startup and applied per MATERIAL (never scene.environment, so the pods are untouched): the puddles mirror the sunset, the dark metal catches rim glints.
+//   OBSIDIAN    OBSIDIAN table: every palette entry is re-skinned to deep charcoal-obsidian / gunmetal (#161b26 .. #222938, metalness ~0.45, roughness ~0.32). Speed ramps go dark (their amber chevrons
+//               and white edge lines stay painted on), the saffron grapple anchors / spire caps stay as glowing amber beacons. Crimson wall-run strips and amber paint are strongly emissive.
+//   COPING      ONE InstancedMesh of dark polished-metal coping: a frame on every box top (a full cap on thin walls / posts) and a rail along both slope edges of every ramp.
+//   HALOS       ONE additive InstancedMesh (opacity 0.28) of soft light-bleed quads hugging every crimson wall-run strip and every amber lantern strip (vertical bleed on the faces, horizontal spill
+//               on the floor / deck beside walls, under skybridges and around the duel deck).
+//   SKY         makeSkyTexture(): storm-indigo cloud decks broken near the horizon by a blazing amber-gold sun flare with light shafts and amber cloud rims.
+//   CITADEL     a colossal dark mega-citadel (tiered, in the skyline ring at CITADEL.r) with crimson seams on its arena-facing side and a pulsing crimson energy beacon beam.
+//   HOLOGRAMS   HOLO.count cyan / crimson holographic skyscraper banners floating at the arena-facing side of the tallest distant towers (ONE additive InstancedMesh, flickering).
+//   CLOUD SEA   SEA.count soft warm-lit cloud puffs STRICTLY below y = SEA.ceil (-2.6 m, so they never hide combat), rolling below the outer perimeter and inside the skylight pits (ONE InstancedMesh).
 // Draw-call budget per puppet: pod 3-5 meshes + blade rig 3 (+1 flare, +5 dual) + wings 2 static + 6 feathers (only visible above 400 u/s). Chassis / blade geometry is merged per type and cached.
 // createPreviewRenderer(canvas, cosmetics) renders a live turntable puppet (the lobby preview) on its own canvas: it uses the SAME createPuppet, so it shows exactly these pods, blades and trails.
-// CLASH FX (createScene): spawnSparks(pos, dir, color, count, mode) = ONE pooled InstancedMesh of 512 glowing streaks (color null / 'fire' = the forged-steel orange / crimson / golden palette) (1 draw call, no shadows; fade by colour, shrink by scale; modes cone / sphere / ground / ember),
-// spawnClashWave(pos, color, scale, mode, opts) = a pool of 8 billboard groups of razor-thin tapered light-blades: mode 'cut' = ONE anime slash-cut that shoots out lengthwise while pinching to nothing (0.16 s), mode 'clash' = two crossed blades (X) + a 4-point star glint (0.18 s); no rings, no opaque core, the pods stay visible. spawnDust(pos, count). puppet.flashHit(color) pulses the hull for 0.09 s.
-// All of it is pooled: nothing allocates per hit.
+// CLASH FX (createScene): spawnSparks(pos, dir, color, count, mode) = ONE pooled InstancedMesh of 512 glowing streaks (color null / 'fire' = the forged-steel orange / crimson / golden palette; modes cone / sphere / ground / ember),
+// spawnClashWave(pos, color, scale, mode, opts) = a pool of 8 billboard groups of razor-thin tapered light-blades ('cut' / 'clash'), spawnDust(pos, count), puppet.flashHit(color, kx, kz) hull pulse + recoil.
 // Meshes are built from the same map data and helpers (game/maps.js) as the physics colliders, so they always match.
-// Accent bands are collected into a handful of InstancedMesh batches (one draw call per colour / shape, no shadows) to keep District at 60+ FPS.
-// The distant CITY SKYLINE is ONE InstancedMesh of ~48 dark towers in a 135-360 m ring (no shadows) that fades into the twilight mist.
-// The dive-slam shockwave stays NORMAL blended; the speed trails, guard barrier, slash arc and clash waves are additive (they glow on the dark roof).
 // Loads after: config.js, game/maps.js
 
 import * as THREE from 'three';
 import { m, PUPPET, CAM, MAP, JUICE, LOADOUTS, sanitizeCosmetics } from '../config.js';
 import DISTRICT_MAP, { PALETTE, floorSlabs, rampSpan, boxSpan } from '../game/maps.js';
 
-// ---- look tuning (everything the twilight mood depends on lives here) --------------------------------------------------------
-const TRIM_COLOR = 0x5b6577, TILE_M = 5, PANEL_M = 2.5;                    // cool dark steel coping trim; floor grid tile (metres); panel texture tile on boxes / ramps (metres)
-const SKY_STOPS = [[0, '#03050a'], [0.55, '#0d1021'], [0.82, '#3d1522'], [1, '#8c2824']];
+// ---- look tuning (everything the rain-slicked obsidian twilight mood depends on lives here) -----------------------------------
+const TRIM_COLOR = 0x2b3243, TILE_M = 5, PANEL_M = 2.5;                    // dark gunmetal coping trim; floor colour tile (metres); panel texture tile on boxes / ramps (metres)
+const SKY_STOPS = [[0, '#060913'], [0.42, '#0b1020'], [0.7, '#131b2e'], [1, '#2a1424']];   // base of the painted storm sky (screen space, top -> bottom)
 const FOG = { color: 0x36141d, near: 95, far: 340 };
 const SUN = { color: 0xe0edff, intensity: 3.6, offset: [46, 38, 30] };
-const HEMI = { sky: 0x3b4d6b, ground: 0x090b12, intensity: 0.22 };
-const EXPOSURE = 0.96;                                                       // used only with the neutral tone mapper (hue-preserving highlight roll-off); see createScene
-const PAINT = { white: 0xf8fafc, crimson: 0xe04f3e, gold: 0xf59e0b, chev: 0xb45309 };   // painted accents: crimson-terracotta strips, saffron bands, deep-amber chevrons (they get a faint ember emissive at night)
+const HEMI = { sky: 0x3b4d6b, ground: 0x090b12, intensity: 0.3 };
+const EXPOSURE = 0.96;                                                       // tone-mapper exposure; see createScene
+const PAINT = { white: 0xf8fafc, crimson: 0xe04f3e, gold: 0xf59e0b, chev: 0xb45309 };   // painted accents (crimson strips, saffron bands, amber chevrons)
+const PAINT_EMIT = { white: 0.45, crimson: 1.7, gold: 1.25, chev: 0.9 };    // their emissive strength: the trims BLAZE against the obsidian
 const SKYLINE = { count: 48, rMin: 135, rMax: 360, baseY: -140, topNear: -25, topFar: 150, wMin: 14, wMax: 40 };   // metres: ring of towers; the base sits far below the roof, tops climb with distance
 const STRIP_PROUD = 0.06;                                                   // band thickness along the face normal (half of it stands proud of the surface)
 
+// ---- wet floor / obsidian tuning ---------------------------------------------------------------------------------------------
+const WET = { puddle: 0.12, damp: 0.68, metal: 0.35, env: 1.5, rtile: 15 };   // roughness in puddles / on damp stone, floor metalness, floor env-reflection strength, roughness-map tile (m)
+const ARCH_ENV = 0.95;                                                      // env-reflection strength on the dark architecture
+const CAP = { over: 0.04, th: 0.09, lift: 0.006, w: 0.22, slabBelow: 0.45 };   // coping: outward overhang, thickness, lift above the top face, frame width, boxes thinner than this (half size) get a full cap
+const HALO = { opacity: 0.28, amber: 0xff8a2a, crimson: 0xff2a3a };         // additive light-bleed quads
+
+// ---- distant skyline set pieces ----------------------------------------------------------------------------------------------
+const CITADEL = { ang: 2.35, r: 235, clear: 58, hex: 0xff2a4b, beamH: 220,
+  tiers: [{ w: 46, d: 46, top: 38 }, { w: 34, d: 34, top: 92 }, { w: 24, d: 24, top: 148 }, { w: 14, d: 14, top: 196 }, { w: 3.2, d: 3.2, top: 244 }] };   // metres (roof = 0)
+const HOLO = { count: 6, cyan: 0x1d9bf0, crimson: 0xff2a4b, minR: 180, gain: 1.35 };
+const SEA = { count: 48, perimeter: 32, margin: 95, yMin: -22, yMax: -4, ceil: -2.6, sunAng: Math.atan2(-32, -40) };   // cloud sea: puffs, how many hug the perimeter (the rest sit in the pits), outward reach (m), height band, hard ceiling, warm side
+
 // ---- atmosphere tuning (metres / seconds) -----------------------------------------------------------------------------------
 const ATMO = { motes: 64, embers: 26, radius: 45, height: 13, windX: 0.7, windZ: 0.3, emberHex: [0xff9e2c, 0xff4d38], moteHex: 0xaebbd1 };   // drifting air: 64 particles in a 2 x 45 m wide, 13 m tall column that follows the player
-const RIM = { color: 0xff6b2b, intensity: 2.6, offset: [-40, 22, -32] };
+const RIM = { color: 0xff6b2b, intensity: 3.0, offset: [-40, 22, -32] };
 const WINDOWS = { perTower: 6, span: 70, colors: [0xffc27a, 0xffb05a, 0xffe0a8, 0xff9a4a, 0xa8d4ff], gain: 0.9 };   // lit window strips: count per tower, vertical band under the roof line, palette (mostly warm, the odd cold one)
 const BEACON = { count: 8, period: 2.1, on: 0.28, radius: 1.8, haloMul: 3.4, hex: 0xff2a1e };   // aviation beacons: blink every `period` s, lit for `on` of the cycle
 const PIT_MIST = { layers: 8, depth: 16, rise: 0.045, top: 0.12, cool: 0x8aa0c4, warm: 0xd0803c, gain: 0.2 };   // pit mist: layers per hole, pit depth, cycles / s, lip height, bottom / top tint, additive strength
@@ -66,42 +71,71 @@ const LANTERN = { hex: 0xffa23a, thick: 0.1, proud: 0.07 };                 // w
 // map colours are [r, g, b] in 0-255 (sRGB)
 const rgb = (c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
-// Finish per palette entry: [roughness, metalness]. Everything is matte-ish architecture; metalness stays low because there is no environment map.
-const SURFACE = new Map([
-  [PALETTE.DECK, [0.85, 0.02]],      // warm limestone
-  [PALETTE.STEEL, [0.45, 0.30]],     // anodized gunmetal
-  [PALETTE.COVER, [0.92, 0.00]],     // weathered concrete
-  [PALETTE.BRIDGE, [0.50, 0.15]],    // titanium white
-  [PALETTE.WALL, [0.65, 0.10]],      // deep slate panels
-  [PALETTE.SPEED, [0.55, 0.12]],     // saffron
-  [PALETTE.PILLAR, [0.60, 0.25]]     // slate steel
+// OBSIDIAN PALETTE: [colour hex, roughness, metalness] per map palette entry (matched by reference). Deep charcoal-obsidian / dark gunmetal, never bright flat blocks.
+const OBSIDIAN = new Map([
+  [PALETTE.DECK, [0x1a202c, 0.34, 0.45]],      // duel deck, citadels, access ramps
+  [PALETTE.STEEL, [0x222938, 0.30, 0.50]],     // columns, launch pads, spire shafts
+  [PALETTE.COVER, [0x181d29, 0.38, 0.40]],
+  [PALETTE.BRIDGE, [0x222938, 0.30, 0.50]],    // skywalkways, sky platform, sky-ramps (the lightest tone: the highway reads)
+  [PALETTE.WALL, [0x161b26, 0.32, 0.45]],      // wall-run panels + fins
+  [PALETTE.SPEED, [0x1c2230, 0.32, 0.45]],     // speed ramps (boxes of this colour are the glowing amber anchors, see matFor)
+  [PALETTE.PILLAR, [0x1e2533, 0.32, 0.45]]     // swing pillars
 ]);
-const surface = (c) => SURFACE.get(c) || [0.85, 0.10];
+let ENV_MAP = null;                                                          // the baked wet-reflection environment (set at the start of createScene, per-material only)
 
 // ---- procedural textures: drawn once, zero external image assets -----------------------------------------------------------
 const makeRnd = (seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;     // tiny deterministic PRNG: same look every load
+const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-// Dark poured stone: cool slate grey (#6b7382), fine surface grain, crisp expansion seams on the tile border (and a faint half-tile guide).
-function makeFloorTexture() {
+// WET SLATE FLOOR. Returns { color, rough }.
+//   color : dark wet slate #141923, fine aggregate, soft damp blotches, crisp expansion seams on the tile border (5 m tile).
+//   rough : the matching roughnessMap (G channel): damp stone 0.68 (173), organic glossy puddle patches 0.12 (31), micro droplets, fine grain. Seamless (puddles are wrapped). Tiled every WET.rtile m.
+function makeFloorTextures() {
   const S = 256, rnd = makeRnd(1337);
-  const cv = document.createElement('canvas'); cv.width = cv.height = S;
-  const g = cv.getContext('2d');
-  g.fillStyle = '#6b7382'; g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 2600; i++) {                                                           // grain: tiny light / dark speckles
-    const x = rnd() * S, y = rnd() * S, a = 0.03 + rnd() * 0.06;
-    g.fillStyle = rnd() < 0.5 ? 'rgba(200,212,230,' + a.toFixed(3) + ')' : 'rgba(20,26,38,' + (a * 1.4).toFixed(3) + ')';
+  const cv = mkCanvas(S, S), g = cv.getContext('2d');
+  g.fillStyle = '#141923'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 3200; i++) {                                                           // fine aggregate: tiny light / dark speckles
+    const x = rnd() * S, y = rnd() * S, a = 0.04 + rnd() * 0.08;
+    g.fillStyle = rnd() < 0.5 ? 'rgba(130,150,185,' + a.toFixed(3) + ')' : 'rgba(0,0,0,' + (a * 1.6).toFixed(3) + ')';
     g.fillRect(x, y, 1 + (rnd() < 0.2 ? 1 : 0), 1);
   }
-  for (let i = 0; i < 40; i++) {                                                             // a few soft trowel marks
+  for (let i = 0; i < 34; i++) {                                                             // soft damp blotches
     const x = rnd() * S, y = rnd() * S, r = 14 + rnd() * 34;
-    g.fillStyle = 'rgba(200,212,230,0.025)'; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill();
+    g.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.10)' : 'rgba(120,140,175,0.025)'; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill();
   }
-  g.fillStyle = 'rgba(30,36,50,0.35)'; g.fillRect(0, S / 2, S, 1); g.fillRect(S / 2, 0, 1, S);   // faint half-tile guide
-  g.fillStyle = '#2b323f'; g.fillRect(0, 0, S, 2); g.fillRect(0, 0, 2, S);                   // expansion seam on the tile border
-  g.fillStyle = 'rgba(190,205,230,0.16)'; g.fillRect(0, 2, S, 1); g.fillRect(2, 0, 1, S);    // lit edge just inside the seam
-  const t = new THREE.CanvasTexture(cv);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
+  g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(0, S / 2, S, 1); g.fillRect(S / 2, 0, 1, S);   // faint half-tile guide
+  g.fillStyle = '#05070b'; g.fillRect(0, 0, S, 2); g.fillRect(0, 0, 2, S);                   // expansion seam on the tile border
+  g.fillStyle = 'rgba(110,130,170,0.18)'; g.fillRect(0, 2, S, 1); g.fillRect(2, 0, 1, S);    // lit edge just inside the seam
+  const color = new THREE.CanvasTexture(cv);
+  color.wrapS = color.wrapT = THREE.RepeatWrapping; color.colorSpace = THREE.SRGBColorSpace; color.anisotropy = 8;
+
+  const R = 512, pr = makeRnd(606), rc = mkCanvas(R, R), r2 = rc.getContext('2d');
+  const damp = Math.round(WET.damp * 255), pud = Math.round(WET.puddle * 255);
+  r2.fillStyle = 'rgb(' + damp + ',' + damp + ',' + damp + ')'; r2.fillRect(0, 0, R, R);
+  for (let i = 0; i < 5200; i++) {                                                           // grain in the damp stone
+    const v = damp + Math.round((pr() - 0.5) * 36);
+    r2.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.55)'; r2.fillRect(pr() * R, pr() * R, 1 + (pr() < 0.25 ? 1 : 0), 1);
+  }
+  const lobe = (cx, cy, rx, ry, rot, a) => {                                                // one soft puddle lobe, wrapped so the tile stays seamless
+    for (const dx of [-R, 0, R]) for (const dy of [-R, 0, R]) {
+      const x = cx + dx, y = cy + dy;
+      if (x < -rx * 1.1 || x > R + rx * 1.1 || y < -rx * 1.1 || y > R + rx * 1.1) continue;
+      r2.save(); r2.translate(x, y); r2.rotate(rot); r2.scale(1, ry / rx);
+      const gr = r2.createRadialGradient(0, 0, 0, 0, 0, rx);
+      gr.addColorStop(0, 'rgba(' + pud + ',' + pud + ',' + pud + ',' + a + ')'); gr.addColorStop(0.6, 'rgba(' + pud + ',' + pud + ',' + pud + ',' + (a * 0.92).toFixed(3) + ')');
+      gr.addColorStop(0.86, 'rgba(' + pud + ',' + pud + ',' + pud + ',' + (a * 0.35).toFixed(3) + ')'); gr.addColorStop(1, 'rgba(' + pud + ',' + pud + ',' + pud + ',0)');
+      r2.fillStyle = gr; r2.beginPath(); r2.arc(0, 0, rx, 0, 6.2832); r2.fill(); r2.restore();
+    }
+  };
+  for (let i = 0; i < 9; i++) {                                                              // organic puddle patches: 3 - 6 overlapping lobes each
+    const cx = pr() * R, cy = pr() * R, lobes = 3 + Math.floor(pr() * 4);
+    for (let k = 0; k < lobes; k++) lobe(cx + (pr() - 0.5) * 120, cy + (pr() - 0.5) * 90, 42 + pr() * 66, (42 + pr() * 66) * (0.45 + 0.45 * pr()), pr() * 3.14, 1);
+  }
+  for (let i = 0; i < 90; i++) lobe(pr() * R, pr() * R, 3 + pr() * 6, (3 + pr() * 6) * (0.6 + 0.4 * pr()), pr() * 3.14, 0.9);   // micro droplets / thin water films
+  const rough = new THREE.CanvasTexture(rc);                                                 // (linear data: NoColorSpace, the default)
+  rough.wrapS = rough.wrapT = THREE.RepeatWrapping; rough.anisotropy = 4;
+  return { color, rough };
 }
 
 // Brushed architectural panel: near-white (so the palette colour of each material shows true when it multiplies in), fine horizontal brushed grain, a crisp horizontal
@@ -110,7 +144,7 @@ let panelTexCache = null;
 function getPanelTexture() {
   if (panelTexCache) return panelTexCache;
   const S = 256, rnd = makeRnd(4242);
-  const cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const cv = mkCanvas(S, S);
   const g = cv.getContext('2d');
   g.fillStyle = '#f2f4f6'; g.fillRect(0, 0, S, S);
   for (let i = 0; i < 900; i++) {                                                            // brushed grain: long, thin, near-horizontal streaks
@@ -130,7 +164,7 @@ function getPanelTexture() {
 // Soft drifting mist sheet for the skylight pits: ~46 overlapping white radial puffs (alpha only matters, the instance colour tints it), multiplied by a radial mask so the edges dissolve.
 function makeMistTexture() {
   const S = 128, rnd = makeRnd(555);
-  const cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const cv = mkCanvas(S, S);
   const g = cv.getContext('2d');
   g.clearRect(0, 0, S, S);
   for (let i = 0; i < 46; i++) {
@@ -143,6 +177,150 @@ function makeMistTexture() {
   const mk = g.createRadialGradient(S / 2, S / 2, S * 0.16, S / 2, S / 2, S * 0.5);
   mk.addColorStop(0, 'rgba(0,0,0,1)'); mk.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = mk; g.fillRect(0, 0, S, S);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// STORMY SUNSET SKY (a screen-space image: wide, 1024 x 512). Storm-indigo cloud decks (#060913 -> #131b2e) over a dark gradient, broken near the horizon by a blazing
+// amber-gold sun flare (#ff9d3b core, #ff4d29 corona) with crepuscular light shafts and amber-lit cloud rims; clouds thin out around the sun so the breaks really glow.
+function makeSkyTexture() {
+  const W = 1024, H = 512, rnd = makeRnd(2718);
+  const cv = mkCanvas(W, H), g = cv.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  for (const [stop, col] of SKY_STOPS) grad.addColorStop(stop, col);
+  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+  const sx = W * 0.64, sy = H * 0.86;
+  const flare = g.createRadialGradient(sx, sy, 0, sx, sy, H * 0.8);                           // the sun flare
+  flare.addColorStop(0, 'rgba(255,244,214,1)'); flare.addColorStop(0.035, 'rgba(255,196,96,0.98)'); flare.addColorStop(0.12, 'rgba(255,157,59,0.88)');
+  flare.addColorStop(0.3, 'rgba(255,77,41,0.5)'); flare.addColorStop(0.62, 'rgba(150,30,50,0.2)'); flare.addColorStop(1, 'rgba(60,16,40,0)');
+  g.fillStyle = flare; g.fillRect(0, 0, W, H);
+  g.save(); g.translate(sx, sy + 8); g.scale(2.8, 0.34);                                      // a wide horizon glow band
+  const hg = g.createRadialGradient(0, 0, 0, 0, 0, H * 0.62);
+  hg.addColorStop(0, 'rgba(255,150,60,0.6)'); hg.addColorStop(1, 'rgba(255,90,40,0)');
+  g.fillStyle = hg; g.fillRect(-W, -H, 2 * W, 2 * H); g.restore();
+  const puff = (x, y, rx, ry, a, c) => {
+    g.save(); g.translate(x, y); g.scale(1, ry / rx);
+    const r = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+    r.addColorStop(0, 'rgba(' + c + ',' + a.toFixed(3) + ')'); r.addColorStop(0.55, 'rgba(' + c + ',' + (a * 0.55).toFixed(3) + ')'); r.addColorStop(1, 'rgba(' + c + ',0)');
+    g.fillStyle = r; g.beginPath(); g.arc(0, 0, rx, 0, 6.2832); g.fill(); g.restore();
+  };
+  const rims = [];
+  const layer = (count, y0, y1, rxMin, rxMax, c, aMin, aMax, breakR, breakP) => {
+    for (let i = 0; i < count; i++) {
+      const x = rnd() * W, y = H * (y0 + (y1 - y0) * rnd()), rx = rxMin + rnd() * (rxMax - rxMin), ry = rx * (0.2 + 0.22 * rnd()), a = aMin + (aMax - aMin) * rnd();
+      const d = Math.hypot((x - sx) / W * 1.7, (y - sy) / H);
+      if (d < breakR && rnd() < breakP) continue;                                           // a break in the storm around the sun
+      puff(x, y, rx, ry, a, c);
+      if (d < 0.5) rims.push([x, y + ry * 0.45, rx * 0.85, ry * 0.22, 0.3 * (1 - d / 0.5)]);
+    }
+  };
+  layer(80, 0.0, 0.5, 70, 190, '6,9,19', 0.4, 0.78, 0, 0);                                    // upper storm deck
+  layer(64, 0.34, 0.72, 60, 170, '19,27,46', 0.34, 0.66, 0.24, 0.85);                        // mid cloud banks (broken around the sun)
+  layer(44, 0.66, 0.95, 70, 200, '10,12,24', 0.55, 0.85, 0.17, 0.92);                        // low horizon bank
+  g.globalCompositeOperation = 'lighter';
+  for (const [x, y, rx, ry, a] of rims) puff(x, y, rx, ry, a, '255,125,45');                  // amber-lit cloud rims
+  for (let i = 0; i < 9; i++) {                                                               // crepuscular light shafts
+    const a = -Math.PI / 2 + (i - 4) * 0.2 + (rnd() - 0.5) * 0.08, len = H * 1.3, wd = 0.03 + rnd() * 0.03;
+    const rg = g.createLinearGradient(sx, sy, sx + Math.cos(a) * len, sy + Math.sin(a) * len);
+    rg.addColorStop(0, 'rgba(255,150,60,0.16)'); rg.addColorStop(1, 'rgba(255,100,40,0)');
+    g.fillStyle = rg; g.beginPath(); g.moveTo(sx, sy);
+    g.lineTo(sx + Math.cos(a - wd) * len, sy + Math.sin(a - wd) * len); g.lineTo(sx + Math.cos(a + wd) * len, sy + Math.sin(a + wd) * len);
+    g.closePath(); g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+  const top = g.createLinearGradient(0, 0, 0, H * 0.4);                                       // darken the zenith
+  top.addColorStop(0, 'rgba(3,5,10,0.55)'); top.addColorStop(1, 'rgba(3,5,10,0)');
+  g.fillStyle = top; g.fillRect(0, 0, W, H * 0.4);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// Equirectangular reflection environment (512 x 256, baked ONCE through PMREM at startup): what the wet floor and the dark metal mirror. Top = zenith, middle row = horizon.
+// The blazing amber flare sits on the warm rim-light side (azimuth of RIM.offset), a cold moon spot where SUN.offset is, cyan / crimson city specks line the horizon, a warm cloud sea fills the nadir.
+function makeEnvTexture() {
+  const W = 512, H = 256, rnd = makeRnd(1618);
+  const cv = mkCanvas(W, H), g = cv.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  for (const [s, c] of [[0, '#03050a'], [0.3, '#0d1326'], [0.44, '#33182a'], [0.485, '#c4521f'], [0.5, '#ff8a3a'], [0.52, '#5a2a2e'], [0.62, '#3b2230'], [1, '#120a12']]) grad.addColorStop(s, c);
+  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+  const spot = (u, v, rx, ry, c0, c1) => {
+    g.save(); g.translate(u * W, v * H); g.scale(1, ry / rx);
+    const r = g.createRadialGradient(0, 0, 0, 0, 0, rx); r.addColorStop(0, c0); r.addColorStop(1, c1);
+    g.fillStyle = r; g.beginPath(); g.arc(0, 0, rx, 0, 6.2832); g.fill(); g.restore();
+  };
+  const uSun = Math.atan2(RIM.offset[2], RIM.offset[0]) / (Math.PI * 2) + 0.5;               // azimuth of the warm rim-light side
+  spot(uSun, 0.47, 230, 62, 'rgba(255,140,50,0.55)', 'rgba(255,100,30,0)');
+  spot(uSun, 0.48, 110, 30, 'rgba(255,248,220,1)', 'rgba(255,120,40,0)');                    // the blazing flare
+  spot(uSun, 0.58, 170, 42, 'rgba(255,150,80,0.35)', 'rgba(255,120,60,0)');                  // its warm reflection in the cloud sea
+  const uMoon = Math.atan2(SUN.offset[2], SUN.offset[0]) / (Math.PI * 2) + 0.5;
+  spot(uMoon, 0.5 - Math.asin(SUN.offset[1] / Math.hypot(...SUN.offset)) / Math.PI, 16, 16, 'rgba(210,225,255,1)', 'rgba(150,180,255,0)');   // cold moon
+  for (let i = 0; i < 90; i++) {                                                              // dark storm streaks in the upper hemisphere
+    g.fillStyle = 'rgba(5,8,16,0.3)'; g.beginPath(); g.ellipse(rnd() * W, H * (0.05 + 0.4 * rnd()), 30 + rnd() * 60, 5 + rnd() * 9, 0, 0, 6.2832); g.fill();
+  }
+  for (let i = 0; i < 26; i++) {                                                              // neon city specks along the horizon (cyan + crimson)
+    g.fillStyle = i % 2 ? 'rgba(29,155,240,0.85)' : 'rgba(255,42,75,0.85)'; g.fillRect(rnd() * W, H * (0.465 + 0.03 * rnd()), 4 + rnd() * 8, 2);
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// Soft light-bleed sprite for the additive halos: bright core band across the middle, smooth falloff top / bottom, the ends dissolve. White; the instance colour tints it.
+function makeGlowTexture() {
+  const S = 128, cv = mkCanvas(S, S), g = cv.getContext('2d'), img = g.createImageData(S, S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = (x + 0.5) / S * 2 - 1, v = (y + 0.5) / S * 2 - 1;
+    const a = Math.pow(Math.max(0, 1 - Math.abs(v)), 1.8) * (1 - sstep(0.55, 1, Math.abs(u)));
+    const i = (y * S + x) * 4; img.data[i] = img.data[i + 1] = img.data[i + 2] = 255; img.data[i + 3] = Math.round(a * 255);
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// Holographic skyscraper banner (128 x 256, white on transparent; tinted cyan / crimson by the instance colour): a chamfered frame, an emblem ring, glyph columns, data bars and scanlines.
+function makeHoloTexture() {
+  const W = 128, H = 256, rnd = makeRnd(7070), cv = mkCanvas(W, H), g = cv.getContext('2d');
+  const vg = g.createLinearGradient(0, 0, 0, H);
+  vg.addColorStop(0, 'rgba(255,255,255,0.1)'); vg.addColorStop(0.5, 'rgba(255,255,255,0.26)'); vg.addColorStop(1, 'rgba(255,255,255,0.07)');
+  g.fillStyle = vg; g.fillRect(4, 4, W - 8, H - 8);
+  g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 4; g.beginPath();
+  g.moveTo(14, 3); g.lineTo(W - 3, 3); g.lineTo(W - 3, H - 14); g.lineTo(W - 14, H - 3); g.lineTo(3, H - 3); g.lineTo(3, 14); g.closePath(); g.stroke();
+  g.lineWidth = 3; g.beginPath(); g.arc(64, 62, 30, 0, 6.2832); g.stroke();
+  g.lineWidth = 2; g.beginPath(); g.arc(64, 62, 18, 0, 6.2832); g.stroke();
+  g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect(62, 22, 4, 80); g.fillRect(24, 60, 80, 4);
+  for (let c = 0; c < 2; c++) for (let i = 0; i < 9; i++) { g.fillStyle = 'rgba(255,255,255,' + (0.5 + rnd() * 0.45).toFixed(2) + ')'; g.fillRect(18 + c * 78, 118 + i * 11, 8 + rnd() * 20, 4); }   // glyph columns
+  for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(255,255,255,' + (0.4 + rnd() * 0.5).toFixed(2) + ')'; g.fillRect(16, 222 - i * 7, 20 + rnd() * 86, 3); }                     // data bars
+  g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,0.38)';
+  for (let y = 0; y < H; y += 3) g.fillRect(0, y, W, 1);                                       // scanlines
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// Lit cumulus sprite for the cloud sea (256 x 128, an upright puff): lumpy top, flat shaded base; warm gold-orange on top fading through dusky rose to a violet shadow, soft edges.
+function makeCloudTexture() {
+  const W = 256, H = 128, rnd = makeRnd(8080), cv = mkCanvas(W, H), g = cv.getContext('2d');
+  for (let i = 0; i < 30; i++) {
+    const x = W * (0.12 + 0.76 * rnd()), mid = 1 - Math.abs(x / W - 0.5) * 2, r = (14 + rnd() * 24) * (0.55 + 0.6 * mid), y = H * 0.66 - rnd() * H * 0.3 * mid;
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, 'rgba(255,255,255,0.95)'); rg.addColorStop(0.6, 'rgba(255,255,255,0.6)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill();
+  }
+  g.globalCompositeOperation = 'source-atop';
+  const cg = g.createLinearGradient(0, 0, 0, H);
+  cg.addColorStop(0.15, 'rgb(255,200,132)'); cg.addColorStop(0.4, 'rgb(255,140,96)'); cg.addColorStop(0.7, 'rgb(150,80,104)'); cg.addColorStop(1, 'rgb(52,34,70)');
+  g.fillStyle = cg; g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'destination-in';
+  const hx = g.createLinearGradient(0, 0, W, 0);
+  hx.addColorStop(0, 'rgba(0,0,0,0)'); hx.addColorStop(0.25, 'rgba(0,0,0,1)'); hx.addColorStop(0.75, 'rgba(0,0,0,1)'); hx.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = hx; g.fillRect(0, 0, W, H);
+  const vy = g.createLinearGradient(0, 0, 0, H);
+  vy.addColorStop(0, 'rgba(0,0,0,1)'); vy.addColorStop(0.72, 'rgba(0,0,0,1)'); vy.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = vy; g.fillRect(0, 0, W, H);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -164,12 +342,18 @@ function scaleUV(geo, k) {                                                   // 
   uv.needsUpdate = true;
 }
 
-// One shared material per colour, so 70-odd meshes do not mean 70 materials. `textured` = the brushed panel texture (boxes, ramps); pillars stay plain.
+// One shared material per palette entry / role, so 70-odd meshes do not mean 70 materials. `textured` = the brushed panel texture (boxes, ramps); pillars stay plain.
+// Obsidian metal with the baked env reflection. role 'box' + the SPEED colour = the glowing saffron beacons (grapple anchors, spire caps); role 'ramp' + SPEED = a dark speed ramp.
 const matCache = new Map();
-function matFor(c, textured = true) {
-  const [roughness, metalness] = surface(c);
-  const key = c.join(',') + '|' + roughness + '|' + metalness + '|' + (textured ? 't' : 'p');
-  if (!matCache.has(key)) matCache.set(key, new THREE.MeshStandardMaterial({ color: rgb(c), roughness, metalness, map: textured ? getPanelTexture() : null }));
+function matFor(c, textured = true, role = 'box') {
+  const amber = c === PALETTE.SPEED && role === 'box';
+  const def = OBSIDIAN.get(c) || [0x1a202c, 0.34, 0.45];
+  const key = (amber ? 'amber' : def[0] + '|' + def[1] + '|' + def[2]) + '|' + (textured ? 't' : 'p');
+  if (!matCache.has(key)) {
+    matCache.set(key, amber
+      ? new THREE.MeshStandardMaterial({ color: rgb(c), roughness: 0.42, metalness: 0.2, emissive: 0xf59e0b, emissiveIntensity: 0.85, map: textured ? getPanelTexture() : null, envMap: ENV_MAP, envMapIntensity: 0.6 })
+      : new THREE.MeshStandardMaterial({ color: def[0], roughness: def[1], metalness: def[2], map: textured ? getPanelTexture() : null, envMap: ENV_MAP, envMapIntensity: ARCH_ENV }));
+  }
   return matCache.get(key);
 }
 
@@ -215,7 +399,7 @@ const ARC_HALF = THREE.MathUtils.degToRad(70);                           // 2 x 
 // slash timeline over attackP in 0..1 (attackP = 1 - attackT / MELEE.attackTime): 0 -> p0 = the PULLBACK windup (the telegraph), p0 -> p1 = the whip-and-stop cleave sweep,
 // p1 -> p1 + hold = the heavy follow-through HOLD at -ARC_HALF, then the glide home (done at p = 1). The trail keeps its own fade-out past the end of the sweep.
 // trailMax = the widest the slash ribbon gets (m, mid-arc); trailTail = how much of the arc stays lit behind the blade (longer = a fatter wake).
-const COMBO = { tilt: 0.55, wide: 1.22, p0: 0.23 };               // hit 3: plane tilt / ribbon width; p0 = the short windup fraction of chained hits 2 & 3 (hit 1 keeps SLASH.p0)                                  // hit 3 finisher: the sweep plane is tilted 0.55 rad (32 deg) overhead -> low, the ribbon is 1.22x wider
+const COMBO = { tilt: 0.55, wide: 1.22, p0: 0.23 };               // hit 3: plane tilt / ribbon width; p0 = the short windup fraction of chained hits 2 & 3 (hit 1 keeps SLASH.p0)
 // windup fraction of a swing (the cleave starts at p0): chained slash hits 2 & 3 skip the long pullback
 export const slashP0 = (type, combo) => (type === 'slash' && combo >= 2 ? COMBO.p0 : SLASH.p0);
 export const SLASH = { p0: 0.52, p1: 0.85, hold: 0.07, trailSegs: 28, trailMax: 1.35, trailMin: 0.06, trailTail: 0.75, trailFade: 0.28 };
@@ -239,7 +423,6 @@ const _yawQ = new THREE.Quaternion(), _tiltQ = new THREE.Quaternion(), _recQ = n
 const _f = new THREE.Vector3(), _w = new THREE.Vector3(), _n = new THREE.Vector3(), _m4 = new THREE.Matrix4();
 const _tip = new THREE.Vector3(), _sd = { x: 0, y: 1, z: 0 };
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
-const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const whip = (x) => { const s = x * x * (3 - 2 * x); return s * s * (3 - 2 * s); };   // double smoothstep: slow load, violent acceleration through the middle, hard stop
 
 // ---- hard-surface geometry helpers ------------------------------------------------------------------------------------------
@@ -620,7 +803,6 @@ function makeTrail(hotCol, bodyCol, amberCol, tailCol, out) {
   const tones = [hotCol, hotCol, bodyCol, amberCol, tailCol], gain = [1.5, 1.3, 1, 1, 1];
   fillTrailPos(pos, out, 1);
   for (let i = 0; i <= n; i++) {
-    const u = i / n;
     for (let k = 0; k < V; k++) { const c = tones[k], g = gain[k]; col.set([c.r * g, c.g * g, c.b * g, 0], (i * V + k) * 4); }
     if (i < n) for (let k = 0; k < V - 1; k++) { const a = i * V + k, b = a + V; idx.push(a, a + 1, b, a + 1, b + 1, b); }
   }
@@ -1095,19 +1277,19 @@ export function createScene() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  // The neutral tone mapper (three r162+) rolls highlights off WITHOUT shifting hues, so the palette stays true. Older three builds simply skip it (the guard),
-  // and EXPOSURE is the single knob to turn the whole image up or down.
+  // Filmic tone mapping rolls the blazing highlights off; EXPOSURE is the single knob to turn the whole image up or down.
   if (THREE.ACESFilmicToneMapping !== undefined) { renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = EXPOSURE; }
   document.body.appendChild(renderer.domElement);
 
+  // ---- baked wet-reflection environment: ONE tiny equirect canvas through PMREM at startup (no per-frame cost). Applied per material (floor, architecture, coping), never as scene.environment.
+  try {
+    const envTex = makeEnvTexture(), pm = new THREE.PMREMGenerator(renderer);
+    ENV_MAP = pm.fromEquirectangular(envTex).texture;
+    envTex.dispose(); pm.dispose();
+  } catch (e) { ENV_MAP = null; }
+
   const scene = new THREE.Scene();
-  // night-twilight sky: a screen-space gradient (indigo zenith at the top of the screen, misty slate horizon at the bottom), see SKY_STOPS
-  const sky = document.createElement('canvas'); sky.width = 2; sky.height = 512;
-  const sg = sky.getContext('2d'), grad = sg.createLinearGradient(0, 0, 0, 512);
-  for (const [stop, col] of SKY_STOPS) grad.addColorStop(stop, col);
-  sg.fillStyle = grad; sg.fillRect(0, 0, 2, 512);
-  const skyTex = new THREE.CanvasTexture(sky); skyTex.colorSpace = THREE.SRGBColorSpace;
-  scene.background = skyTex;
+  scene.background = makeSkyTexture();                              // painted stormy sunset (screen-space image)
   scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);          // restores full visibility for the lit skyscrapers and beacons
 
   // far = 640 m: the roof is 110 m x 75 m, but the skyline ring reaches 360 m from the centre (+ tower size, + the player standing near the roof edge)
@@ -1124,7 +1306,7 @@ export function createScene() {
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;                        // keeps the acne away on grazing faces
   scene.add(sun); scene.add(sun.target);
-  // warm back-rim light: opposite the moon, low and amber, NO shadow (no second shadow map): it only kisses the pods' far edges and the architecture so they separate from the background
+  // warm back-rim light: opposite the moon, low and amber, NO shadow (no second shadow map): it kisses the pods' far edges, glints off the wet floor and separates the architecture from the background
   const rimLight = new THREE.DirectionalLight(RIM.color, RIM.intensity);
   rimLight.castShadow = false;
   rimLight.position.set(RIM.offset[0], RIM.offset[1], RIM.offset[2]);
@@ -1133,25 +1315,28 @@ export function createScene() {
   const map = DISTRICT_MAP;
 
   // atmosphere state shared by the layers below (all of it ticks from update(dt))
-  let atmoT = 0, skylineUpdate = null, lanternMat = null, mistUpdate = null;
+  let atmoT = 0, skylineUpdate = null, lanternMat = null, mistUpdate = null, holoUpdate = null;
   const atmoFocus = { x: 0, y: 0, z: 0 };
 
-  // ---- floor slabs (top face at y = 0), world-aligned grid lines so neighbouring slabs line up
-  const floorTex = makeFloorTexture(), ft = m(MAP.floorThickness);
+  // ---- floor slabs (top face at y = 0): wet dark slate. The colour map tiles every TILE_M with world-aligned seams; the roughness map (puddles 0.12 / damp stone 0.68) tiles every WET.rtile m, also world-aligned.
+  const floorTex = makeFloorTextures(), ft = m(MAP.floorThickness);
   for (const s of floorSlabs(map)) {
     const W = m(s.hw) * 2, D = m(s.hd) * 2;
-    const tex = floorTex.clone(); tex.needsUpdate = true;
+    const tex = floorTex.color.clone(), rtex = floorTex.rough.clone(); tex.needsUpdate = true; rtex.needsUpdate = true;
     tex.repeat.set(W / TILE_M, D / TILE_M);
     tex.offset.set(((m(s.x - s.hw)) / TILE_M) % 1, (-(D + m(s.z - s.hd)) / TILE_M) % 1);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(W, ft, D), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0.0 }));
+    rtex.repeat.set(W / WET.rtile, D / WET.rtile);
+    rtex.offset.set(((m(s.x - s.hw)) / WET.rtile) % 1, (-(D + m(s.z - s.hd)) / WET.rtile) % 1);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(W, ft, D), new THREE.MeshStandardMaterial({
+      map: tex, roughnessMap: rtex, roughness: 1, metalness: WET.metal, envMap: ENV_MAP, envMapIntensity: WET.env }));   // roughness 1 x map: the map IS the roughness
     mesh.position.set(m(s.x), -ft / 2, m(s.z));
     mesh.castShadow = false;                                           // the floor never needs to cast: nothing is under it
     mesh.receiveShadow = true;
     scene.add(mesh);
   }
 
-  // ---- rim trims: a crisp cool-steel coping strip (map.rect.lip wide) along the roof edge and around every skylight hole. Visual only.
-  const lip = m(map.rect.lip), TH = 0.05, trimMat = new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.5, metalness: 0.1 });
+  // ---- rim trims: a crisp dark polished-metal coping strip (map.rect.lip wide) along the roof edge and around every skylight hole. Visual only.
+  const lip = m(map.rect.lip), TH = 0.05, trimMat = new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.3, metalness: 0.6, envMap: ENV_MAP, envMapIntensity: 1.0 });
   const trim = (x0, x1, z0, z1) => {                                   // metres, axis-aligned rectangle on the floor
     const t = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, TH, z1 - z0), trimMat);
     t.position.set((x0 + x1) / 2, TH / 2, (z0 + z1) / 2); t.castShadow = false; t.receiveShadow = true; scene.add(t);
@@ -1178,11 +1363,39 @@ export function createScene() {
     if (longX) strip('box', key, cx + u, y, cz + n, su, sy, sn); else strip('box', key, cx + n, y, cz + u, sn, sy, su);
   };
 
+  // ---- LIGHT-BLEED HALOS + COPING: collected here, flushed as ONE additive InstancedMesh (halos) and ONE InstancedMesh (coping) after the map is built.
+  // haloV = a soft vertical quad hugging a face (outward normal (nx, nz)); haloH = a soft horizontal quad (floor / deck spill, or the glow under a skybridge). Colour x k = how much light bleeds.
+  const halos = [], caps = [];
+  const hQ = new THREE.Quaternion(), hQx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+  const haloV = (x, y, z, nx, nz, w, h, hex, k) => {
+    hQ.setFromAxisAngle(Y_AXIS, Math.atan2(nx, nz));
+    gM.compose(gP.set(x + nx * 0.05, y, z + nz * 0.05), hQ, gS.set(w, h, 1));
+    halos.push({ m: gM.clone(), c: new THREE.Color(hex).multiplyScalar(k) });
+  };
+  const haloH = (x, y, z, w, d, hex, k) => {
+    gM.compose(gP.set(x, y, z), hQx, gS.set(w, d, 1));
+    halos.push({ m: gM.clone(), c: new THREE.Color(hex).multiplyScalar(k) });
+  };
+  const haloFace = (longX, cx, cz, side, T, y, len, h, hex, k) => {     // a halo on one long face of a wall-run panel
+    if (longX) haloV(cx, y, cz + side * T, 0, side, len, h, hex, k); else haloV(cx + side * T, y, cz, side, 0, len, h, hex, k);
+  };
+  const cap = (x, y, z, sx, sy, sz) => { gM.compose(gP.set(x, y, z), gQ.identity(), gS.set(sx, sy, sz)); caps.push(gM.clone()); };
+  // coping: a dark polished-metal frame around the top face of every box (a full cap on thin walls / posts), flush with the top (6 mm proud) so the walking surface still matches the collider
+  function capBox(b) {
+    const sp = boxSpan(b), cx = m(b.x), cz = m(b.z), hx = m(b.hw), hz = m(b.hd), top = m(sp.top);
+    const ox = hx + CAP.over, oz = hz + CAP.over, y = top + CAP.lift - CAP.th / 2, w = CAP.w;
+    if (Math.min(hx, hz) < CAP.slabBelow) { cap(cx, y, cz, 2 * ox, CAP.th, 2 * oz); return; }
+    for (const s of [-1, 1]) {
+      cap(cx, y, cz + s * (oz - w / 2), 2 * ox, CAP.th, w);
+      cap(cx + s * (ox - w / 2), y, cz, w, CAP.th, 2 * (oz - w));
+    }
+  }
+
   function accentBox(b) {
     const sp = boxSpan(b), cx = m(b.x), cz = m(b.z), hx = m(b.hw), hz = m(b.hd), top = m(sp.top);
     if (b.c === PALETTE.WALL) {
       // wall-run panels + the aerial fin: crimson-terracotta runner-vision strips on BOTH faces, so a wall reads from either lane: a crown line, a broad band under it,
-      // a run-height line and slim end posts (everything else stays calm slate)
+      // a run-height line and slim end posts (everything else stays dark obsidian). Each face also bleeds a soft crimson halo, and the floor / deck beside the wall catches the spill.
       const longX = hx >= hz, L = longX ? hx : hz, T = longX ? hz : hx, base = m(sp.y0);
       for (const side of [-1, 1]) {
         const n = side * T;
@@ -1190,9 +1403,17 @@ export function createScene() {
         onFace(longX, cx, cz, 0, top - 0.52, n, 2 * L - 0.5, 0.40, STRIP_PROUD * 0.8, 'crimson');
         onFace(longX, cx, cz, 0, base + (top - base) * 0.36, n, 2 * L - 0.5, 0.08, STRIP_PROUD, 'crimson');
         for (const end of [-1, 1]) onFace(longX, cx, cz, end * (L - 0.14), (top + base) / 2, n, 0.12, top - base - 0.5, STRIP_PROUD, 'crimson');
+        haloFace(longX, cx, cz, side, T, top - 0.4, 2 * L, 2.4, HALO.crimson, 1.5);                       // crown glow
+        haloFace(longX, cx, cz, side, T, base + (top - base) * 0.36, 2 * L, 1.8, HALO.crimson, 0.95);    // run-height glow
+      }
+      const y0 = sp.y0 || 0;                                           // spill onto whatever the wall stands on (the floor, or a deck directly under it)
+      const supported = y0 === 0 || map.boxes.some((o) => o !== b && Math.abs(o.h - y0) < 1 && Math.abs(o.x - b.x) < o.hw + b.hw && Math.abs(o.z - b.z) < o.hd + b.hd);
+      if (supported) for (const side of [-1, 1]) {
+        const off = side * (T + 1.4);
+        haloH(longX ? cx : cx + off, base + 0.03, longX ? cz + off : cz, longX ? 2 * L : 3.2, longX ? 3.2 : 2 * L, HALO.crimson, 0.8);
       }
     }
-    // (steel, limestone, concrete, the titanium bridge and the saffron beacon cap stay clean: colour and brushed texture only)
+    // (steel, deck, cover, the bridge and the amber beacon caps stay clean: obsidian colour and brushed texture only)
   }
 
   // ---- boxes (bottom at y0, default 0 = on the floor; y0 > 0 floats). UVs are rescaled so the brushed panel texture is PANEL_M metres per tile on every face.
@@ -1206,22 +1427,28 @@ export function createScene() {
     mesh.castShadow = true; mesh.receiveShadow = true;
     scene.add(mesh);
     accentBox(b);
+    capBox(b);
   }
 
-  // ---- LANTERN edge lights: thin warm amber strips (ONE InstancedMesh, unlit basic material that breathes slowly) on the three hero structures.
+  // ---- LANTERN edge lights: thin warm amber strips (ONE InstancedMesh, unlit basic material that breathes slowly) on the three hero structures. Every strip also bleeds an amber halo.
   // The map has no named landmarks here, so each one is found from its data (an explicit b.name / b.id / b.label matching the landmark wins when the map provides one):
   //   Skybridge          = every PALETTE.BRIDGE box (or name /bridge/): lit along both long edges of its UNDERSIDE (when it floats) and along its lower rim
   //   Story 3 Sky-Citadel = the tallest non-wall, non-bridge boxes (top within 85 % of the highest roof, max 3; or name /citadel|story ?3/): lit around the top rim and a mid-height band
-  //   Central Duel Deck  = the broad, low-ish non-wall box nearest the arena centre (area / (1 + distance / 20); or name /duel|central/): lit around its top rim
+  //   Central Duel Deck  = the broad, low-ish non-wall box nearest the arena centre (area / (1 + distance / 20); or name /duel|central/): lit around its top rim, with a warm spill on the floor around its foot
   {
     const lanterns = [];
-    const lamp = (x, y, z, sx, sy, sz) => { gM.compose(gP.set(x, y, z), gQ.identity(), gS.set(sx, sy, sz)); lanterns.push(gM.clone()); };
+    // (x, y, z) centre, (sx, sy, sz) size, (nx, ny, nz) = the outward normal of the face it lights (ny = -1: an underside strip)
+    const lamp = (x, y, z, sx, sy, sz, nx, ny, nz) => {
+      gM.compose(gP.set(x, y, z), gQ.identity(), gS.set(sx, sy, sz)); lanterns.push(gM.clone());
+      if (ny !== 0) haloH(x, y - 0.04, z, sx > sz ? sx + 1 : 2.4, sx > sz ? 2.4 : sz + 1, HALO.amber, 1.2);             // light pooled under the walkway
+      else haloV(x, y - 0.3, z, nx, nz, (nz !== 0 ? sx : sz) + 1.0, 1.7, HALO.amber, 1.3);                               // light bleeding down the face
+    };
     const nm = (b) => String(b.name || b.id || b.label || '');
     const rim = (b, y) => {                                            // a strip on each of the 4 faces at height y (half of the strip stands proud of the face)
       const cx = m(b.x), cz = m(b.z), hx = m(b.hw), hz = m(b.hd), p = LANTERN.proud, t = LANTERN.thick, o = p * 0.25;
       for (const s of [-1, 1]) {
-        lamp(cx, y, cz + s * (hz + o), 2 * hx - 0.3, t, p);
-        lamp(cx + s * (hx + o), y, cz, p, t, 2 * hz - 0.3);
+        lamp(cx, y, cz + s * (hz + o), 2 * hx - 0.3, t, p, 0, 0, s);
+        lamp(cx + s * (hx + o), y, cz, p, t, 2 * hz - 0.3, s, 0, 0);
       }
     };
     const cand = map.boxes.filter((b) => b.c !== PALETTE.WALL).map((b) => ({ b, sp: boxSpan(b) }));
@@ -1244,7 +1471,7 @@ export function createScene() {
       const b = e.b, base = m(e.sp.y0), cx = m(b.x), cz = m(b.z), hx = m(b.hw), hz = m(b.hd), longX = hx >= hz, L = longX ? hx : hz, T = longX ? hz : hx;
       if (base > 0.3) for (const s of [-1, 1]) {
         const n = s * (T - 0.22);
-        if (longX) lamp(cx, base - 0.03, cz + n, 2 * L - 0.5, 0.05, 0.16); else lamp(cx + n, base - 0.03, cz, 0.16, 0.05, 2 * L - 0.5);
+        if (longX) lamp(cx, base - 0.03, cz + n, 2 * L - 0.5, 0.05, 0.16, 0, -1, 0); else lamp(cx + n, base - 0.03, cz, 0.16, 0.05, 2 * L - 0.5, 0, -1, 0);
       }
       rim(b, base + 0.14);
     }
@@ -1254,7 +1481,10 @@ export function createScene() {
       rim(e.b, base + (top - base) * 0.45);
       if (base > 0.3) rim(e.b, base + 0.14);
     }
-    if (deck) rim(deck.b, m(deck.sp.top) - 0.12);                      // Central Duel Deck: top rim
+    if (deck) {                                                        // Central Duel Deck: top rim + a warm pool of light on the wet floor around its foot
+      rim(deck.b, m(deck.sp.top) - 0.12);
+      if (!(deck.sp.y0 > 0)) haloH(m(deck.b.x), 0.03, m(deck.b.z), m(deck.b.hw) * 2 + 5, m(deck.b.hd) * 2 + 5, HALO.amber, 0.8);
+    }
     if (lanterns.length) {
       lanternMat = new THREE.MeshBasicMaterial({ color: LANTERN.hex, toneMapped: false });
       const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), lanternMat, lanterns.length);
@@ -1265,7 +1495,7 @@ export function createScene() {
     }
   }
 
-  // ---- pillars (grab-able): round, base on the floor, slate steel with one saffron band near the top (grab-me marker)
+  // ---- pillars (grab-able): round, base on the floor, obsidian steel with one saffron band near the top (grab-me marker)
   for (const p of map.pillars) {
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(m(p.r), m(p.r), m(p.h), 28), matFor(p.c, false));
     mesh.position.set(m(p.x), m(p.h) / 2, m(p.z));
@@ -1275,20 +1505,26 @@ export function createScene() {
     strip('cyl', 'gold', m(p.x), top - 0.5, m(p.z), r, 0.22, r);
   }
 
-  // ---- ramps: solid wedges. A ramp may carry its own palette colour (r.c). C.SPEED ramps get white edge lines along both slope edges and deep-amber chevrons that point downhill.
-  const rampFallback = matFor(PALETTE.DECK);
+  // ---- ramps: solid wedges. A ramp may carry its own palette colour (r.c); they are all dark obsidian now. EVERY ramp gets a dark metal coping rail along both slope edges;
+  // C.SPEED ramps additionally get white edge lines and deep-amber chevrons that point downhill (they blaze against the dark slope).
+  const rampFallback = matFor(PALETTE.DECK, true, 'ramp');
   for (const r of map.ramps) {
     const geo = buildRampGeometry(r);
     scaleUV(geo, 1 / PANEL_M);
-    const mesh = new THREE.Mesh(geo, r.c ? matFor(r.c) : rampFallback);
+    const mesh = new THREE.Mesh(geo, r.c ? matFor(r.c, true, 'ramp') : rampFallback);
     mesh.castShadow = true; mesh.receiveShadow = true;
     scene.add(mesh);
+    const s = rampSpan(r), run = m(s.len), rise = m(s.y1 - s.y0), slope = Math.hypot(run, rise), ang = Math.atan2(rise, run);
+    const ax = Math.sin(s.rotY), az = Math.cos(s.rotY);                  // local +z (across the ramp) in world space
+    const dx = Math.cos(s.rotY), dz = -Math.sin(s.rotY);                 // local +x (up the slope), horizontal part, in world space
+    const qBase = new THREE.Quaternion().setFromEuler(gE.set(0, s.rotY, ang, 'YXZ'));   // tilt along the slope, then turn to the ascent direction
+    const y = m((s.y0 + s.y1) / 2) + 0.012;
+    {                                                                    // coping rails along both slope edges
+      const off = m(s.wid) / 2 - 0.1;
+      for (const side of [-1, 1]) { gM.compose(gP.set(m(s.cx) + ax * off * side, y + 0.04, m(s.cz) + az * off * side), qBase, gS.set(slope, 0.12, 0.2)); caps.push(gM.clone()); }
+    }
     if (r.c === PALETTE.SPEED) {
-      const s = rampSpan(r), run = m(s.len), rise = m(s.y1 - s.y0), slope = Math.hypot(run, rise), ang = Math.atan2(rise, run);
-      const ax = Math.sin(s.rotY), az = Math.cos(s.rotY);                  // local +z (across the ramp) in world space
-      const dx = Math.cos(s.rotY), dz = -Math.sin(s.rotY);                 // local +x (up the slope), horizontal part, in world space
-      const qBase = new THREE.Quaternion().setFromEuler(gE.set(0, s.rotY, ang, 'YXZ'));   // tilt along the slope, then turn to the ascent direction
-      const y = m((s.y0 + s.y1) / 2) + 0.012, off = m(s.wid) / 2 - 0.2;
+      const off = m(s.wid) / 2 - 0.2;
       for (const side of [-1, 1]) strip('box', 'white', m(s.cx) + ax * off * side, y, m(s.cz) + az * off * side, slope - 0.2, 0.05, 0.16, qBase);
       // chevrons: each is a V whose apex points DOWNHILL (toward the low edge): two bars angled `beta` off the slope axis, spaced 2.4 m apart along the slope
       const beta = 0.7, L = Math.min(2.2, m(s.wid) * 0.26), n = Math.max(2, Math.floor((slope - 3) / 2.4) + 1), qArm = new THREE.Quaternion();
@@ -1304,13 +1540,13 @@ export function createScene() {
     }
   }
 
-  // ---- flush the accent bands: one InstancedMesh (= one draw call) per shape and colour. Matte paint with a faint ember emissive (35 %), so the runner-vision accents glow softly in the twilight.
+  // ---- flush the accent bands: one InstancedMesh (= one draw call) per shape and colour. Painted metal, strongly emissive (PAINT_EMIT), so the crimson trims and amber bands blaze against the obsidian.
   const unitBox = new THREE.BoxGeometry(1, 1, 1), unitCyl = new THREE.CylinderGeometry(1, 1, 1, 28);
   for (const kind of ['box', 'cyl']) {
     for (const key of Object.keys(glow[kind])) {
       const list = glow[kind][key];
       if (!list.length) continue;
-      const mat = new THREE.MeshStandardMaterial({ color: PAINT[key], roughness: 0.5, metalness: 0.1, emissive: PAINT[key], emissiveIntensity: key === 'white' ? 0.12 : 0.35 });
+      const mat = new THREE.MeshStandardMaterial({ color: PAINT[key], roughness: 0.4, metalness: 0.15, emissive: PAINT[key], emissiveIntensity: PAINT_EMIT[key] });
       const inst = new THREE.InstancedMesh(kind === 'box' ? unitBox : unitCyl, mat, list.length);
       list.forEach((mx, i) => inst.setMatrixAt(i, mx));
       inst.instanceMatrix.needsUpdate = true;
@@ -1319,37 +1555,69 @@ export function createScene() {
       scene.add(inst);
     }
   }
+  // dark polished-metal coping: box-top frames + ramp rails, ONE draw call
+  if (caps.length) {
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x0b0e15, roughness: 0.28, metalness: 0.75, envMap: ENV_MAP, envMapIntensity: 1.1 });
+    const inst = new THREE.InstancedMesh(unitBox, capMat, caps.length);
+    caps.forEach((mx, i) => inst.setMatrixAt(i, mx));
+    inst.instanceMatrix.needsUpdate = true;
+    inst.frustumCulled = false; inst.castShadow = false; inst.receiveShadow = false;
+    scene.add(inst);
+  }
+  // soft additive light-bleed halos (opacity 0.28): ONE draw call for every crimson / amber trim in the arena
+  if (halos.length) {
+    const hMat = new THREE.MeshBasicMaterial({ map: makeGlowTexture(), color: 0xffffff, transparent: true, opacity: HALO.opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false });
+    const inst = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), hMat, halos.length);
+    halos.forEach((h, i) => { inst.setMatrixAt(i, h.m); inst.setColorAt(i, h.c); });
+    inst.instanceMatrix.needsUpdate = true; inst.instanceColor.needsUpdate = true;
+    inst.frustumCulled = false; inst.castShadow = false; inst.receiveShadow = false; inst.renderOrder = 3;
+    scene.add(inst);
+  }
 
-  // ---- distant city skyline: ONE InstancedMesh (one draw call) of SKYLINE.count towers in a ring SKYLINE.rMin..rMax metres round the arena centre. No shadows (neither cast nor
-  // received), dark slate tones via instanceColor, and the scene fog melts the far ones into the twilight mist. The base sits SKYLINE.baseY below the roof (a city street far below)
+  // ---- distant city skyline: ONE InstancedMesh (one draw call) of SKYLINE.count towers in a ring SKYLINE.rMin..rMax metres round the arena centre, plus the tiers of the colossal MEGA-CITADEL.
+  // No shadows (neither cast nor received), dark slate tones via instanceColor, and the scene fog melts the far ones into the twilight mist. The base sits SKYLINE.baseY below the roof (a city street far below)
   // and the tops climb with distance (topNear .. topFar relative to the roof), so near towers stay below eye level and the far skyline stands against the sky.
-  // LIVING CITY: every tower also records its pose so (a) WINDOWS.perTower warm lit window / light strips per tower go on the face that looks toward the arena (ONE InstancedMesh, fogged, so
-  // they dissolve into the mist with the towers) and (b) the BEACON.count tallest towers get a blinking red aviation beacon (ONE additive InstancedMesh: core + halo per beacon).
+  // LIVING CITY: every tower records its pose so (a) WINDOWS.perTower warm lit window / light strips per tower go on the face that looks toward the arena (ONE InstancedMesh, fogged, so
+  // they dissolve into the mist with the towers), (b) the BEACON.count tallest towers get a blinking red aviation beacon (ONE additive InstancedMesh: core + halo per beacon),
+  // (c) the citadel gets crimson seams on its arena-facing side, a pulsing crimson tip glow and a vertical energy-beacon beam (ONE additive InstancedMesh of 3 nested cylinders), and
+  // (d) HOLO.count holographic skyscraper banners float at the arena-facing side of the tallest distant towers (ONE additive InstancedMesh).
   {
-    const rnd = makeRnd(20260), n = SKYLINE.count, tint = new THREE.Color(), mx = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
+    const rnd = makeRnd(20260), n = SKYLINE.count, tiers = CITADEL.tiers;
+    const tint = new THREE.Color(), mx = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
+    const citX = Math.cos(CITADEL.ang) * CITADEL.r, citZ = Math.sin(CITADEL.ang) * CITADEL.r, citYaw = Math.atan2(-citX, -citZ);   // citYaw: the citadel's local +z looks at the arena
     const geo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);                // unit tower standing on y = 0
-    const skyline = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff }), n);
+    const skyline = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff }), n + tiers.length);
     const TONES = [0x2a3547, 0x334057, 0x232d3e, 0x3b475e, 0x2e3446, 0x425068];     // cool dark slate / indigo towers, a few lighter ones for depth
-    const towers = [];                                                              // { x, z, w, d, top, yaw } for the window strips and beacons
+    const towers = [];                                                              // { x, z, w, d, top, yaw } for the window strips, beacons and holograms
     for (let i = 0; i < n; i++) {
       const ang = ((i + 0.15 + rnd() * 0.7) / n) * Math.PI * 2;                      // one tower per angular slot: an even ring with natural jitter
       const k = rnd(), r = SKYLINE.rMin + (SKYLINE.rMax - SKYLINE.rMin) * k;
       const w = SKYLINE.wMin + (SKYLINE.wMax - SKYLINE.wMin) * rnd(), d = SKYLINE.wMin + (SKYLINE.wMax - SKYLINE.wMin) * rnd();
       const top = SKYLINE.topNear + (SKYLINE.topFar - SKYLINE.topNear) * Math.min(1, k * 0.75 + rnd() * 0.25);
-      const yaw = rnd() * Math.PI;
-      q.setFromAxisAngle(Y_AXIS, yaw);
-      mx.compose(pos.set(Math.cos(ang) * r, SKYLINE.baseY, Math.sin(ang) * r), q, scl.set(w, top - SKYLINE.baseY, d));
-      skyline.setMatrixAt(i, mx);
-      skyline.setColorAt(i, tint.setHex(TONES[Math.floor(rnd() * TONES.length)]));
-      towers.push({ x: Math.cos(ang) * r, z: Math.sin(ang) * r, w, d, top, yaw });
+      const yaw = rnd(), tone = TONES[Math.floor(rnd() * TONES.length)];
+      const tx = Math.cos(ang) * r, tz = Math.sin(ang) * r, ty = yaw * Math.PI;
+      q.setFromAxisAngle(Y_AXIS, ty);
+      if (Math.hypot(tx - citX, tz - citZ) < CITADEL.clear + Math.max(w, d) * 0.5) {   // a tower that would swallow the citadel: hidden (zero scale)
+        skyline.setMatrixAt(i, mx.compose(pos.set(tx, SKYLINE.baseY, tz), q, scl.set(0, 0, 0)));
+        skyline.setColorAt(i, tint.setHex(tone));
+        continue;
+      }
+      skyline.setMatrixAt(i, mx.compose(pos.set(tx, SKYLINE.baseY, tz), q, scl.set(w, top - SKYLINE.baseY, d)));
+      skyline.setColorAt(i, tint.setHex(tone));
+      towers.push({ x: tx, z: tz, w, d, top, yaw: ty });
     }
+    q.setFromAxisAngle(Y_AXIS, citYaw);                                             // the mega-citadel: stacked tapering tiers + a needle, near-black silhouette
+    tiers.forEach((t, j) => {
+      skyline.setMatrixAt(n + j, mx.compose(pos.set(citX, SKYLINE.baseY, citZ), q, scl.set(t.w, t.top - SKYLINE.baseY, t.d)));
+      skyline.setColorAt(n + j, tint.setHex(0x0b0f18));
+    });
     skyline.instanceMatrix.needsUpdate = true; skyline.instanceColor.needsUpdate = true;
     skyline.frustumCulled = false; skyline.castShadow = false; skyline.receiveShadow = false;
     scene.add(skyline);
 
-    // lit window / architectural light strips: a separate PRNG, so the tower layout above is bit-for-bit what it was
+    // lit window / architectural light strips (+ the citadel's crimson seams): a separate PRNG, so the tower layout above is unaffected
     {
-      const wr = makeRnd(777), cnt = n * WINDOWS.perTower, wc = new THREE.Color();
+      const wr = makeRnd(777), cnt = n * WINDOWS.perTower + 24, wc = new THREE.Color();
       const winGeo = new THREE.BoxGeometry(1, 1, 1);
       const winMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });            // fogged (default): lit windows melt into the mist together with the towers
       const wins = new THREE.InstancedMesh(winGeo, winMat, cnt);
@@ -1373,35 +1641,101 @@ export function createScene() {
           wi++;
         }
       }
+      // citadel seams on the face that looks at the arena: a crimson band at the top of every tier + two vertical stripes per tier
+      wq.setFromAxisAngle(Y_AXIS, citYaw);
+      const addWin = (lx, ly, lz, sx, sy, sz, gain) => {
+        loc.set(lx, ly, lz); wp.copy(loc).applyQuaternion(wq); wp.x += citX; wp.z += citZ;
+        wins.setMatrixAt(wi, wm.compose(wp, wq, ws.set(sx, sy, sz)));
+        wins.setColorAt(wi, wc.setHex(CITADEL.hex).multiplyScalar(gain)); wi++;
+      };
+      tiers.slice(0, -1).forEach((t, j) => {
+        const lo = j === 0 ? 0 : tiers[j - 1].top, hgt = t.top - lo - 10;
+        addWin(0, t.top - 2.5, t.d / 2 + 0.25, t.w * 0.92, 1.1, 0.4, 2.0);
+        for (const sx of [-1, 1]) addWin(sx * t.w * 0.3, (t.top + lo) / 2, t.d / 2 + 0.25, 0.9, hgt, 0.4, 1.4);
+      });
+      wins.count = wi;
       wins.instanceMatrix.needsUpdate = true; wins.instanceColor.needsUpdate = true;
       wins.frustumCulled = false; wins.castShadow = false; wins.receiveShadow = false;
       scene.add(wins);
     }
 
     // blinking red aviation beacons on the tallest towers: instance 2i = bright core, 2i + 1 = big dim halo. Additive, un-fogged (a crisp red pin in the mist), blink by instance colour only.
+    // Two extra instances crown the citadel needle (a pulsing core + a big soft halo), and a nested-cylinder energy beam rises from it.
     {
       const tall = towers.slice().sort((a, b) => b.top - a.top).slice(0, Math.min(BEACON.count, towers.length));
-      const bm = new THREE.Matrix4(), bq = new THREE.Quaternion(), bs = new THREE.Vector3(), bpv = new THREE.Vector3(), bc = new THREE.Color(), red = new THREE.Color(BEACON.hex);
+      const bm = new THREE.Matrix4(), bq = new THREE.Quaternion(), bs = new THREE.Vector3(), bpv = new THREE.Vector3(), bc = new THREE.Color(), red = new THREE.Color(BEACON.hex), crim = new THREE.Color(CITADEL.hex);
+      const tl = tall.length, tipY = tiers[tiers.length - 1].top + 2;
       const beacons = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }), tall.length * 2);
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }), tl * 2 + 2);
       tall.forEach((T, i) => {
         bpv.set(T.x, T.top + 1.6, T.z);
         beacons.setMatrixAt(i * 2, bm.compose(bpv, bq.identity(), bs.setScalar(BEACON.radius)));
         beacons.setMatrixAt(i * 2 + 1, bm.compose(bpv, bq.identity(), bs.setScalar(BEACON.radius * BEACON.haloMul)));
         beacons.setColorAt(i * 2, bc.setRGB(0, 0, 0)); beacons.setColorAt(i * 2 + 1, bc.setRGB(0, 0, 0));
       });
+      bpv.set(citX, tipY, citZ);
+      beacons.setMatrixAt(tl * 2, bm.compose(bpv, bq.identity(), bs.setScalar(5.5)));
+      beacons.setMatrixAt(tl * 2 + 1, bm.compose(bpv, bq.identity(), bs.setScalar(18)));
+      beacons.setColorAt(tl * 2, bc.setRGB(0, 0, 0)); beacons.setColorAt(tl * 2 + 1, bc.setRGB(0, 0, 0));
       beacons.instanceMatrix.needsUpdate = true; beacons.instanceColor.needsUpdate = true;
       beacons.frustumCulled = false; beacons.castShadow = false; beacons.receiveShadow = false; beacons.renderOrder = 4;
       scene.add(beacons);
+      const beam = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 16, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }), 3);
+      [0.9, 2.4, 6].forEach((rad, i) => { beam.setMatrixAt(i, bm.compose(bpv.set(citX, tipY + CITADEL.beamH / 2, citZ), bq.identity(), bs.set(rad, CITADEL.beamH, rad))); beam.setColorAt(i, bc.setRGB(0, 0, 0)); });
+      beam.instanceMatrix.needsUpdate = true; beam.instanceColor.needsUpdate = true;
+      beam.frustumCulled = false; beam.castShadow = false; beam.receiveShadow = false; beam.renderOrder = 4;
+      scene.add(beam);
       const ph = tall.map((_, i) => (i * 0.382) % 1);                                  // golden-ratio offsets: the beacons never blink in unison
       skylineUpdate = (tt) => {
-        for (let i = 0; i < tall.length; i++) {
+        for (let i = 0; i < tl; i++) {
           const cyc = (tt / BEACON.period + ph[i]) % 1, on = cyc < BEACON.on ? Math.pow(Math.sin(Math.PI * cyc / BEACON.on), 1.5) : 0;
           beacons.setColorAt(i * 2, bc.copy(red).multiplyScalar(0.08 + 2.2 * on));      // a faint resting glow, then the flash
           beacons.setColorAt(i * 2 + 1, bc.copy(red).multiplyScalar(0.5 * on));
         }
+        const pulse = 0.65 + 0.35 * Math.sin(tt * 1.6), shimmer = 0.9 + 0.1 * Math.sin(tt * 9.0);                  // the citadel energy beacon: a slow pulse with a fast shimmer
+        beacons.setColorAt(tl * 2, bc.copy(crim).multiplyScalar(1.7 * pulse));
+        beacons.setColorAt(tl * 2 + 1, bc.copy(crim).multiplyScalar(0.3 * pulse));
         beacons.instanceColor.needsUpdate = true;
+        beam.setColorAt(0, bc.copy(crim).lerp(WHITE, 0.35).multiplyScalar(1.6 * pulse * shimmer));
+        beam.setColorAt(1, bc.copy(crim).multiplyScalar(0.55 * pulse));
+        beam.setColorAt(2, bc.copy(crim).multiplyScalar(0.16 * pulse));
+        beam.instanceColor.needsUpdate = true;
       };
+    }
+
+    // holographic skyscraper banners: cyan / crimson light-sheets floating at the arena-facing side of the tallest distant towers, spread round the ring. ONE additive InstancedMesh; they flicker and glitch.
+    {
+      const cand = towers.filter((T) => Math.hypot(T.x, T.z) >= HOLO.minR && T.top > 20).sort((a, b) => b.top - a.top), picked = [];
+      for (const sep of [0.9, 0.6, 0.3, 0]) for (const T of cand) {
+        if (picked.length >= HOLO.count) break;
+        if (picked.includes(T)) continue;
+        const a = Math.atan2(T.z, T.x);
+        if (picked.every((P) => { const b = Math.atan2(P.z, P.x); return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) >= sep; })) picked.push(T);
+      }
+      if (picked.length) {
+        const hmesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1),
+          new THREE.MeshBasicMaterial({ map: makeHoloTexture(), transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }), picked.length);
+        const hm = new THREE.Matrix4(), hq = new THREE.Quaternion(), hs = new THREE.Vector3(), hp = new THREE.Vector3(), hc = new THREE.Color();
+        const cols = [new THREE.Color(HOLO.cyan), new THREE.Color(HOLO.crimson)];
+        const hd = picked.map((T, i) => {
+          const r = Math.hypot(T.x, T.z), dx = -T.x / r, dz = -T.z / r;
+          const w = Math.max(10, Math.min(22, Math.min(T.w, T.d) * 0.9)), h = Math.max(18, Math.min(w * 2.7, T.top + 10)), off = Math.hypot(T.w, T.d) / 2 + 1.2;
+          hmesh.setMatrixAt(i, hm.compose(hp.set(T.x + dx * off, T.top - h / 2 - 2, T.z + dz * off), hq.setFromAxisAngle(Y_AXIS, Math.atan2(dx, dz)), hs.set(w, h, 1)));
+          hmesh.setColorAt(i, hc.copy(cols[i & 1]).multiplyScalar(HOLO.gain));
+          return { ph: i * 2.1 + 0.7 };
+        });
+        hmesh.instanceMatrix.needsUpdate = true; hmesh.instanceColor.needsUpdate = true;
+        hmesh.frustumCulled = false; hmesh.castShadow = false; hmesh.receiveShadow = false; hmesh.renderOrder = 4;
+        scene.add(hmesh);
+        holoUpdate = (tt) => {
+          for (let i = 0; i < hd.length; i++) {
+            const glitch = Math.sin(tt * 17 + hd[i].ph * 3) > 0.965 ? 0.25 : 1;           // an occasional dropout
+            hmesh.setColorAt(i, hc.copy(cols[i & 1]).multiplyScalar(HOLO.gain * (0.78 + 0.22 * Math.sin(tt * 2.3 + hd[i].ph)) * glitch));
+          }
+          hmesh.instanceColor.needsUpdate = true;
+        };
+      }
     }
   }
 
@@ -1469,7 +1803,7 @@ export function createScene() {
   const puppets = [];
   const puppetFx = { spark: (pos, dir, color, count, mode) => spawnSparks(pos, dir, color, count, mode) };
   function addPuppet(cosmetics) { const pu = createPuppet(scene, cosmetics, puppetFx); puppets.push(pu); return pu; }
-  // ---- shockwave rings (Air Dive Slam, NORMAL blending so they pop in daylight): a teal ring + a saffron inner ring + a faint disc expand over `dur` s to `radius` m on the floor, then remove themselves
+  // ---- shockwave rings (Air Dive Slam, NORMAL blending): a teal ring + a saffron inner ring + a faint disc expand over `dur` s to `radius` m on the floor, then remove themselves
   const shockRingGeo = new THREE.RingGeometry(0.8, 1, 64).rotateX(-Math.PI / 2), shockDiscGeo = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
   const shocks = [];
   function spawnShockwave(x, y, z, radius, dur = 0.3) {
@@ -1487,7 +1821,7 @@ export function createScene() {
     }
   }
   // ---- CLASH FX (all pooled, zero allocation per hit) ----------------------------------------------------------------------------------------------------
-  // Sparks: ONE InstancedMesh of 128 hot streaks (0.036 x 0.036 x 0.6) = 1 draw call. Additive material, so "fading" is the instance colour going to black and the streak shrinking; no per-instance alpha needed.
+  // Sparks: ONE InstancedMesh of 512 hot streaks (0.048 x 0.048 x 0.85) = 1 draw call. Additive material, so "fading" is the instance colour going to black and the streak shrinking; no per-instance alpha needed.
   // mode 'cone' = a spray around `dir` (knockback direction), 'sphere' = a 360 degree burst, 'ground' = a radial spray along the floor (dive-slam touchdown),
   // 'ember' = slow, tiny, long-lived embers shed off the sweeping blade tip (trail behind `dir`).
   const SPARK_N = 512, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
@@ -1742,9 +2076,9 @@ export function createScene() {
     };
   }
 
-    // ---- ATMOSPHERE: rich volumetric rooftop mist clouds (1 InstancedMesh, 64 soft camera-facing clouds across the platform & decks) ----
+  // ---- ATMOSPHERE: rich volumetric rooftop mist clouds (1 InstancedMesh, 64 soft camera-facing clouds across the platform & decks) ----
   const HAZE_N = 64;
-  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0xffffff, transparent: true, opacity: 0.24, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false, fog: false });
+  const hazeMat = new THREE.MeshBasicMaterial({ map: makeMistTexture(), color: 0xffffff, transparent: true, opacity: 0.24, blending: THREE.NormalBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false });   // DoubleSide: mirrored (negative-scale) instances would otherwise be culled
   const hazeMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), hazeMat, HAZE_N);
   hazeMesh.frustumCulled = false; hazeMesh.castShadow = false; hazeMesh.receiveShadow = false; hazeMesh.renderOrder = 2;
   const hazeData = [];
@@ -1779,16 +2113,57 @@ export function createScene() {
     if (hazeMesh.instanceColor) hazeMesh.instanceColor.needsUpdate = true;
   }
 
-
+  // ---- CLOUD SEA: SEA.count big soft warm-lit cumulus puffs (ONE InstancedMesh) rolling slowly BELOW the roof. SEA.perimeter of them hug the outer perimeter (out to SEA.margin m past the rim);
+  // the rest drift under the skylight pits. Every puff is an upright sprite that turns about Y to face the camera; its centre sits in y = SEA.yMin .. SEA.yMax and its height is clamped so its
+  // TOP never rises above SEA.ceil (-2.6 m): the sea can never hide combat on the roof. Puffs facing the warm sunset side are lit brighter. Normal blending + fog: they melt into the mist with distance.
+  const SEA_N = SEA.count;
+  const seaMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ map: makeCloudTexture(), transparent: true, opacity: 0.94, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }), SEA_N);
+  seaMesh.frustumCulled = false; seaMesh.castShadow = false; seaMesh.receiveShadow = false; seaMesh.renderOrder = 1;
+  const seaData = [];
+  {
+    const sr = makeRnd(31337), tint = new THREE.Color(), rxm = m(map.rect.hw), rzm = m(map.rect.hd);
+    for (let i = 0; i < SEA_N; i++) {
+      const pit = i >= SEA.perimeter && map.holes.length > 0;
+      let x, z, w;
+      if (!pit) {                                                          // outside the roof rectangle, within SEA.margin of it
+        do { x = (sr() * 2 - 1) * (rxm + SEA.margin); z = (sr() * 2 - 1) * (rzm + SEA.margin); } while (Math.abs(x) < rxm + 1 && Math.abs(z) < rzm + 1);
+        w = 40 + sr() * 55;
+      } else {                                                             // under a skylight pit
+        const h = map.holes[(i - SEA.perimeter) % map.holes.length];
+        x = m(h.x) + (sr() * 2 - 1) * m(h.hw) * 0.8; z = m(h.z) + (sr() * 2 - 1) * m(h.hd) * 0.8; w = 14 + sr() * 14;
+      }
+      const y = SEA.yMin + sr() * (SEA.yMax - SEA.yMin), h = Math.max(1.2, Math.min(w * 0.36, 2 * (SEA.ceil - y)));   // top = y + h / 2 <= SEA.ceil
+      const lit = 0.5 + 0.5 * Math.cos(Math.atan2(z, x) - SEA.sunAng), v = 0.8 + 0.2 * sr();
+      seaData.push({ x, y, z, w, h, ph: sr() * 6.2832, sp: 0.03 + sr() * 0.05, flip: sr() < 0.5 ? -1 : 1 });
+      seaMesh.setColorAt(i, tint.setRGB((0.55 + 0.45 * lit) * v, (0.42 + 0.4 * lit) * v, (0.45 + 0.25 * lit) * v));
+      seaMesh.setMatrixAt(i, dM.compose(dP.set(x, y, z), dQ.identity(), dS.set(w, h, 1)));
+    }
+    seaMesh.instanceMatrix.needsUpdate = true; seaMesh.instanceColor.needsUpdate = true;
+    scene.add(seaMesh);
+  }
+  const _sq = new THREE.Quaternion(), _sm = new THREE.Matrix4(), _sp = new THREE.Vector3(), _ss = new THREE.Vector3();
+  function updateSea(tt) {
+    const cx = camera.position.x, cz = camera.position.z;
+    for (let i = 0; i < SEA_N; i++) {
+      const d = seaData[i];
+      const px = d.x + Math.sin(tt * d.sp + d.ph) * 5, pz = d.z + Math.cos(tt * d.sp * 0.7 + d.ph) * 2.5;       // a slow roll
+      _sq.setFromAxisAngle(Y_AXIS, Math.atan2(cx - px, cz - pz));                                                // upright, turned to face the camera
+      seaMesh.setMatrixAt(i, _sm.compose(_sp.set(px, d.y + Math.sin(tt * 0.11 + d.ph * 2) * 0.25, pz), _sq, _ss.set(d.w * d.flip, d.h, 1)));
+    }
+    seaMesh.instanceMatrix.needsUpdate = true;
+  }
 
   // one tick for every environmental layer (the puppets, pooled FX and all the atmosphere run from view.update(dt))
   function updateAtmosphere(dt) {
     atmoT += dt;
     updateMotes(dt);
     updateHaze(atmoT);
+    updateSea(atmoT);
     if (skylineUpdate) skylineUpdate(atmoT);
+    if (holoUpdate) holoUpdate(atmoT);
     if (mistUpdate) mistUpdate(atmoT);
-    if (lanternMat) lanternMat.color.setHex(LANTERN.hex).multiplyScalar(0.85 + 0.15 * Math.sin(atmoT * 0.9));   // the lanterns breathe, barely
+    if (lanternMat) lanternMat.color.setHex(LANTERN.hex).multiplyScalar(1.15 * (0.85 + 0.15 * Math.sin(atmoT * 0.9)));   // the lanterns breathe, barely
   }
 
   function update(dt) { for (const pu of puppets) pu.update(dt); updateShocks(dt); updateSparks(dt); updateDust(dt); updateWaves(dt); updateAtmosphere(dt); }
