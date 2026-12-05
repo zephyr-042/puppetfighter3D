@@ -413,7 +413,9 @@ async function boot() {
   // ---- world / scene ------------------------------------------------------------------------------------------------------------
   const ctx = await createWorld();
   const audio = createAudio((msg) => toast(msg, 1.2));
-  view = createScene();
+  const savedGfx = store.get('pf_gfx');
+  let gfx = ['low', 'high', 'ultra'].includes(savedGfx) ? savedGfx : 'high';
+  view = createScene({ quality: gfx });
   const canvas = view.renderer.domElement;
   const rig = createCameraRig(canvas);
   view.setItMarker(null);                                   // nobody is IT in this game
@@ -787,6 +789,7 @@ async function boot() {
     const def = meDef ? localPuppet : (remotes.get(defenderId) || {}).puppet;
     if (def) { def.flash(perfect ? 1 : 0.5); def.flashHit(0xffffff); }
     audio.play(perfect ? 'clang' : 'block', vol);
+    if (perfect) view.triggerChroma(1.0);
     if (point) {                                                     // clash visuals at the exact contact point
       const pt = { x: point.x, y: point.y + 0.35, z: point.z };      // lifted 0.35 m so the X flare clears the shoulders
       if (perfect) {                                                 // PERFECT parry: a 360 degree explosion: 110 fiery streaks + 25 cyan / gold accents, crossed blades (X) and a star glint
@@ -924,6 +927,7 @@ async function boot() {
     if (mineHit && heavy) punchFov();
     if (mineHit && (heavy || kill)) { flashImpact(); surge = Math.max(surge, 0.95); }                               // 2-frame white -> black cut on heavy hits and KOs
     if (heavy || kill) {
+      view.triggerChroma(1.0);
       if (targetId === myId) flashEdge('gold', sidesToward(bodyPos(attackerId)));   // heavy hit / KO against you: gold flash on the side it came from
       else if (attackerId === myId) flashEdge('gold', 'ltrb');
     }
@@ -1020,6 +1024,14 @@ async function boot() {
     sens = clampN(Number(lobby.sens.value) || 1, SENS_MIN, SENS_MAX);
     lobby.sensVal.textContent = sens.toFixed(2) + 'x'; store.set('pf3d.sens', String(sens)); applySettings();
   });
+  const gfxButtons = [...$('gfxOpts').querySelectorAll('button')];
+  const markGfx = () => {
+    for (const b of gfxButtons) { const on = b.dataset.gfx === gfx; b.classList.toggle('sel', on); b.setAttribute('aria-pressed', String(on)); }
+  };
+  for (const b of gfxButtons) {
+    b.addEventListener('click', () => { gfx = b.dataset.gfx; store.set('pf_gfx', gfx); view.setQuality(gfx); markGfx(); });
+  }
+  markGfx();
   el.name.value = store.get('pf3d.name') || '';
   refreshLobby();
 
@@ -1422,7 +1434,7 @@ async function boot() {
     updateHud(dt, hSpeed);
     updateFx(dt, hSpeed / SCALE);
 
-    view.renderer.render(view.scene, view.camera);
+    view.renderFrame();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

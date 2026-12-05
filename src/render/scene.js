@@ -33,6 +33,11 @@
 // Loads after: config.js, game/maps.js
 
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { m, PUPPET, CAM, MAP, JUICE, LOADOUTS, sanitizeCosmetics } from '../config.js';
 import DISTRICT_MAP, { PALETTE, floorSlabs, rampSpan, boxSpan } from '../game/maps.js';
 
@@ -1272,9 +1277,41 @@ export function createPreviewRenderer(canvas, cosmetics) {
   };
 }
 
-export function createScene() {
+// GRAPHICS QUALITY presets (view.setQuality). dpr = pixel-ratio cap, shadow = sun shadow map size, sparks = live spark pool.
+const QUALITY = {
+  low:   { dpr: 1,   shadow: 512,  sparks: 256,  bloom: false, soft: false },
+  high:  { dpr: 1.5, shadow: 1024, sparks: 512,  bloom: false, soft: false },
+  ultra: { dpr: 2,   shadow: 2048, sparks: 1024, bloom: true,  soft: true },
+};
+const CHROMA_PEAK = 0.0045, CHROMA_TIME = 0.18;   // UV offset at full power, seconds to decay back to 0
+
+// Final ultra pass: subtle edge vignette + a short radial chromatic split (uChroma).
+const FINISH_SHADER = {
+  uniforms: { tDiffuse: { value: null }, uVignette: { value: 0.16 }, uChroma: { value: 0 } },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float uVignette;
+    uniform float uChroma;
+    varying vec2 vUv;
+    void main() {
+      vec2 d = vUv - 0.5;
+      vec2 off = d * 2.0 * uChroma;
+      vec4 col = texture2D(tDiffuse, vUv);
+      if (uChroma > 0.0) {
+        col.r = texture2D(tDiffuse, vUv + off).r;
+        col.b = texture2D(tDiffuse, vUv - off).b;
+      }
+      col.rgb *= 1.0 - uVignette * smoothstep(0.25, 0.75, length(d));
+      gl_FragColor = col;
+    }`,
+};
+
+export function createScene(opts = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));   // setQuality() below applies the chosen preset
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   // Filmic tone mapping rolls the blazing highlights off; EXPOSURE is the single knob to turn the whole image up or down.
@@ -1771,12 +1808,6 @@ export function createScene() {
     atmoFocus.x = feet.x; atmoFocus.y = feet.y; atmoFocus.z = feet.z;
   }
 
-  window.addEventListener('resize', () => {
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-  });
-
   // ---- grapple tether: one thin glowing cylinder + a hook ball per player, created on first use
   const ropeGeo = new THREE.CylinderGeometry(0.035, 0.035, 1, 8), hookGeo = new THREE.SphereGeometry(0.13, 10, 8);
   const ropeMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, toneMapped: false });   // bright cyan: readable against the dark twilight roof
@@ -1825,10 +1856,10 @@ export function createScene() {
     }
   }
   // ---- CLASH FX (all pooled, zero allocation per hit) ----------------------------------------------------------------------------------------------------
-  // Sparks: ONE InstancedMesh of 512 hot streaks (0.048 x 0.048 x 0.85) = 1 draw call. Additive material, so "fading" is the instance colour going to black and the streak shrinking; no per-instance alpha needed.
+  // Sparks: ONE InstancedMesh of up to 1024 hot streaks (live cap set by the graphics quality) (0.048 x 0.048 x 0.85) = 1 draw call. Additive material, so "fading" is the instance colour going to black and the streak shrinking; no per-instance alpha needed.
   // mode 'cone' = a spray around `dir` (knockback direction), 'sphere' = a 360 degree burst, 'ground' = a radial spray along the floor (dive-slam touchdown),
   // 'ember' = slow, tiny, long-lived embers shed off the sweeping blade tip (trail behind `dir`).
-  const SPARK_N = 512, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
+  const SPARK_N = 1024, Z_AXIS = new THREE.Vector3(0, 0, 1), ZERO_S = new THREE.Vector3(0, 0, 0);
   const sparkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.048, 0.048, 0.85),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }), SPARK_N);
   sparkMesh.frustumCulled = false; sparkMesh.castShadow = false; sparkMesh.receiveShadow = false; sparkMesh.renderOrder = 5;
@@ -1836,7 +1867,7 @@ export function createScene() {
   const sM = new THREE.Matrix4(), sQ = new THREE.Quaternion(), sV = new THREE.Vector3(), sS = new THREE.Vector3(), sP = new THREE.Vector3(), sC = new THREE.Color(), sBase = new THREE.Color();
   for (let i = 0; i < SPARK_N; i++) { sM.compose(sP.set(0, -999, 0), sQ.identity(), ZERO_S); sparkMesh.setMatrixAt(i, sM); sparkMesh.setColorAt(i, sC.setRGB(0, 0, 0)); }
   scene.add(sparkMesh);
-  let sparkHead = 0, sparksLive = 0;
+  let sparkHead = 0, sparksLive = 0, sparkCap = SPARK_N;
   const rnd2 = () => Math.random() * 2 - 1;
   // pos = {x, y, z} metres; dir = {x, y, z} (any length; null = up); color = hex number or THREE.Color
   function spawnSparks(pos, dir, color, count = 12, mode = 'cone') {
@@ -1844,8 +1875,8 @@ export function createScene() {
     if (!fiery) sBase.set(color == null || color === 'fire' ? 0xffffff : color).lerp(WHITE, mode === 'ember' ? 0.15 : 0.1);
     let bx = 0, by = 1, bz = 0;
     if (dir) { const l = Math.hypot(dir.x, dir.y, dir.z) || 1; bx = dir.x / l; by = dir.y / l; bz = dir.z / l; }
-    for (let k = 0; k < count; k++) {
-      const i = sparkHead; sparkHead = (sparkHead + 1) % SPARK_N;
+    for (let k = 0, n = Math.min(count, sparkCap); k < n; k++) {
+      const i = sparkHead; sparkHead = (sparkHead + 1) % sparkCap;
       let dx, dy, dz, sp, life = 0.42 + Math.random() * 0.36, ox = 0, oz = 0;      // 0.42 - 0.78 s: long enough to arc and bounce
       if (mode === 'sphere') {
         dx = rnd2(); dy = rnd2(); dz = rnd2(); const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; sp = 5 + Math.random() * 9;
@@ -1863,13 +1894,13 @@ export function createScene() {
       sCol[i * 3] = sBase.r * v; sCol[i * 3 + 1] = sBase.g * v; sCol[i * 3 + 2] = sBase.b * v;
       sLife[i] = sMax[i] = life;
     }
-    sparksLive = SPARK_N;                                              // wake the updater (it goes back to sleep when every streak is dead)
+    sparksLive = sparkCap;                                             // wake the updater (it goes back to sleep when every streak is dead)
   }
   function updateSparks(dt) {
     if (!sparksLive) return;
     let live = 0;
     const drag = Math.exp(-2.4 * dt);
-    for (let i = 0; i < SPARK_N; i++) {
+    for (let i = 0; i < sparkCap; i++) {
       if (sMax[i] <= 0) continue;
       sLife[i] -= dt;
       if (sLife[i] <= 0) { sMax[i] = 0; sM.compose(sP.set(0, -999, 0), sQ.identity(), ZERO_S); sparkMesh.setMatrixAt(i, sM); sparkMesh.setColorAt(i, sC.setRGB(0, 0, 0)); continue; }
@@ -2172,5 +2203,76 @@ export function createScene() {
 
   function update(dt) { skyDome.position.copy(camera.position); for (const pu of puppets) pu.update(dt); updateShocks(dt); updateSparks(dt); updateDust(dt); updateWaves(dt); updateAtmosphere(dt); }
 
-  return { renderer, scene, camera, addPuppet, update, spawnShockwave, spawnSparks, spawnDust, spawnClashWave, setItMarker, setFocus, setGrapple };
+  // ---- GRAPHICS QUALITY + ULTRA POST-PROCESSING --------------------------------------------------------------------------------------------
+  let quality = 'high', useBloom = false, composer = null, finishPass = null, chroma = 0, lastFrame = performance.now();
+
+  function buildComposer() {
+    // HDR + 4x MSAA target: the canvas antialias flag does not apply to off-screen rendering
+    composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
+    composer.addPass(new RenderPass(scene, camera));
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.48, 0.45, 0.90));
+    composer.addPass(new OutputPass());   // tone mapping + sRGB, which three.js skips when rendering off-screen
+    finishPass = new ShaderPass(FINISH_SHADER);
+    composer.addPass(finishPass);
+  }
+
+  function applySize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, QUALITY[quality].dpr));
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); }
+  }
+
+  function setSparkCap(cap) {
+    // hide and kill every streak above the new cap so none is left frozen in mid-air
+    for (let i = cap; i < SPARK_N; i++) {
+      sLife[i] = sMax[i] = 0;
+      sM.compose(sP.set(0, -999, 0), sQ.identity(), ZERO_S); sparkMesh.setMatrixAt(i, sM);
+    }
+    sparkCap = cap; sparkHead %= cap;
+    sparkMesh.count = cap;
+    sparkMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  function setQuality(level) {
+    quality = Object.hasOwn(QUALITY, level) ? level : 'high';
+    const q = QUALITY[quality];
+    useBloom = q.bloom;
+
+    const shadowType = q.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    const typeChanged = renderer.shadowMap.type !== shadowType;
+    if (typeChanged) {
+      renderer.shadowMap.type = shadowType;
+      scene.traverse((o) => { if (o.material) for (const mat of [].concat(o.material)) mat.needsUpdate = true; });   // shaders recompile for the new filter
+    }
+    if (typeChanged || sun.shadow.mapSize.x !== q.shadow) {
+      sun.shadow.mapSize.set(q.shadow, q.shadow);
+      if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }   // recreated at the new size on the next render
+    }
+
+    setSparkCap(q.sparks);
+    if (useBloom && !composer) buildComposer();   // built on first use: low / high never allocate it
+    chroma = 0;
+    applySize();
+  }
+
+  function triggerChroma(power = 1) {
+    if (useBloom) chroma = Math.max(chroma, Math.min(1, Math.max(0, power)));
+  }
+
+  function renderFrame() {
+    const now = performance.now(), dt = Math.min(0.05, (now - lastFrame) / 1000);   // wall clock, so the split still fades during hit-stop
+    lastFrame = now;
+    if (!useBloom) { renderer.render(scene, camera); return; }
+    finishPass.uniforms.uChroma.value = CHROMA_PEAK * chroma;
+    composer.render(dt);
+    chroma = Math.max(0, chroma - dt / CHROMA_TIME);
+  }
+
+  window.addEventListener('resize', applySize);
+  setQuality(opts.quality || 'high');
+
+  return { renderer, scene, camera, addPuppet, update, spawnShockwave, spawnSparks, spawnDust, spawnClashWave, setItMarker, setFocus, setGrapple, setQuality, triggerChroma, renderFrame };
 }
